@@ -13,12 +13,19 @@ pkgs.stdenv.mkDerivation {
     pkgs.libxkbcommon
   ];
   buildPhase = ''
+    cp ${./settings.h} settings.h
+    cp ${./appkit.m} appkit.m
     xml="$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml"
     wayland-scanner client-header "$xml" xdg-shell.h
     wayland-scanner private-code "$xml" xdg-shell.c
-    $CC -fobjc-arc -fblocks -Wall -I. xdg-shell.c ${./appkit.m} -o wayland-appkit \
-      -framework Cocoa -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo \
+    build_client() {
+      $CC -fobjc-arc -fblocks -Wall -I. xdg-shell.c "$@" \
+      -framework Cocoa -framework ApplicationServices -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo \
       $(pkg-config --cflags --libs wayland-client xkbcommon)
+    }
+    build_client appkit.m -o wayland-appkit
+    build_client ${./settings-test.m} -UNDEBUG -o settings-test
+    ./settings-test
   '';
   installPhase = ''
     mkdir -p $out/bin

@@ -45,3 +45,27 @@ Wayland on Darwin, including their GObject introspection data. Use them
 together, with GDK_BACKEND=wayland and GDK_GL=disable. This is a Cairo
 path. The EGL headers let GTK compile, with no EGL driver provided. Do
 not load the stock Quartz GDK or its typelibs into the same process.
+
+## Interactive System Settings experiment
+
+On macOS 14 or later, run `wayland-appkit --settings` from a **trusted**
+Wayland session. It requires an unlocked desktop, Screen Recording and
+Accessibility for the launching app. The helper checks existing grants,
+never requests them and exits if they are absent. Only the Apple System
+Settings bundle at its system path is opened. The ordinary `--window ID`
+path remains view-only.
+
+This is an independent prototype of the same per-window approach described
+by [Wawona Swinging Bridge](https://wawona.io/docs/user/swinging-bridge/).
+ScreenCaptureKit supplies one window, rendered aspect-fit in an xdg toplevel.
+The focused surface maps clicks, drags, scroll, text and navigation keys
+back to the original process. This gives that Wayland session access to
+the live Settings UI. Do not expose it to untrusted clients. Input is
+PID-targeted, so a sheet within the same app could receive it. The helper
+does not post events system-wide. It ignores clicks in the letterbox area.
+Closing the tile stops the bridge and leaves the original application open.
+
+The original stays in WindowServer. Tile resizes scale the image. No native
+window resize, multi-window routing, secure input, global shortcuts or
+clipboard integration. The geometry tests run at build time. Live interaction
+requires an authorized Mac and remains experimental.

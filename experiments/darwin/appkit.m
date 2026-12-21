@@ -28,6 +28,7 @@ static uint32_t windowID;
 static SCContentFilter *filter;
 static NSImage *preview;
 static bool fetching;
+#include "settings.h"
 
 static void releaseBuffer(void *data, struct wl_buffer *buffer) {
     wl_buffer_destroy(buffer);
@@ -57,11 +58,7 @@ static void draw(void) {
     NSRectFill(NSMakeRect(0, 0, width, height));
     if (windowID) {
         if (preview) {
-            NSSize size = preview.size;
-            CGFloat scale = MIN(width / size.width, height / size.height);
-            size.width *= scale; size.height *= scale;
-            [preview drawInRect:NSMakeRect((width - size.width)/2, (height - size.height)/2,
-                                            size.width, size.height)];
+            [preview drawInRect:fitted(preview.size, NSMakeSize(width, height))];
         }
     } else {
         [window setContentSize:NSMakeSize(width, height)];
@@ -109,7 +106,9 @@ static void modifiers(void *d, struct wl_keyboard *k, uint32_t s, uint32_t down,
 }
 static void key(void *d, struct wl_keyboard *kb, uint32_t serial, uint32_t time,
                 uint32_t code, uint32_t state) {
-    if (!keys || !editor || state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+    if (!keys || state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+    if (settingsMode) { settingsKey(code + 8); return; }
+    if (!editor) return;
     char text[64];
     switch (xkb_state_key_get_one_sym(keys, code + 8)) {
         case XKB_KEY_Return: [editor insertNewline:nil]; break;
@@ -127,20 +126,34 @@ static void key(void *d, struct wl_keyboard *kb, uint32_t serial, uint32_t time,
     }
     dirty = true;
 }
-static void enter(void *d, struct wl_keyboard *kb, uint32_t s, struct wl_surface *sf, struct wl_array *a) {}
-static void leave(void *d, struct wl_keyboard *kb, uint32_t s, struct wl_surface *sf) {}
+static void enter(void *d, struct wl_keyboard *kb, uint32_t s, struct wl_surface *sf, struct wl_array *a) { focused = sf == surface; }
+static void leave(void *d, struct wl_keyboard *kb, uint32_t s, struct wl_surface *sf) {
+    if (pressed) settingsMouse(kCGEventLeftMouseUp, 0, 0);
+    focused = pressed = false;
+}
 static const struct wl_keyboard_listener keyboardEvents = {
     .keymap = keymap, .enter = enter, .leave = leave, .key = key, .modifiers = modifiers
 };
 static void motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     pointer = NSMakePoint(wl_fixed_to_double(x), height - wl_fixed_to_double(y));
+    if (settingsMode && pressed) settingsMouse(kCGEventLeftMouseDragged, 0, 0);
 }
 static void pointerEnter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf,
                          wl_fixed_t x, wl_fixed_t y) { motion(d, p, 0, x, y); }
 static void pointerLeave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {}
-static void axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t value) {}
+static void axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t value) {
+    if (!settingsMode) return;
+    double v = wl_fixed_to_double(value);
+    settingsMouse(kCGEventScrollWheel, a == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? v : 0,
+                  a == WL_POINTER_AXIS_VERTICAL_SCROLL ? v : 0);
+}
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t state) {
-    if (!editor || b != 0x110 || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+    if (b != 0x110) return;
+    if (settingsMode) {
+        settingsMouse(state == WL_POINTER_BUTTON_STATE_PRESSED ? kCGEventLeftMouseDown : kCGEventLeftMouseUp, 0, 0);
+        return;
+    }
+    if (!editor || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
     if (NSPointInRect(pointer, button.frame)) {
         [button performClick:nil];
     } else if (NSPointInRect(pointer, editor.frame)) {
@@ -174,7 +187,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
         shell = wl_registry_bind(registry, id, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(shell, &pings, NULL);
     }
-    if (!windowID && !strcmp(name, "wl_seat")) {
+    if ((!windowID || settingsMode) && !strcmp(name, "wl_seat")) {
         struct wl_seat *seat = wl_registry_bind(registry, id, &wl_seat_interface, 1);
         wl_seat_add_listener(seat, &seatEvents, NULL);
     }
@@ -225,7 +238,7 @@ static void buildView(Notes *actions) {
     [window.contentView addSubview:button];
 }
 
-// Only an explicit window ID may be captured. Never fall back to a display.
+// Use a single explicitly selected window. Never fall back to a display.
 static bool selectWindow(void) API_AVAILABLE(macos(14.0)) {
     if (!CGPreflightScreenCaptureAccess()) {
         fprintf(stderr, "Window preview needs Screen Recording permission for the launching app.\n");
@@ -236,7 +249,17 @@ static bool selectWindow(void) API_AVAILABLE(macos(14.0)) {
         completionHandler:^(SCShareableContent *content, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (error) fprintf(stderr, "%s\n", error.localizedDescription.UTF8String);
+                CGFloat largest = 0;
                 for (SCWindow *candidate in content.windows) {
+                    if (settingsMode) {
+                        CGRect frame = candidate.frame;
+                        CGFloat area = frame.size.width * frame.size.height;
+                        if (candidate.owningApplication.processID != settingsApp.processIdentifier ||
+                            !candidate.isOnScreen || candidate.windowLayer != 0 ||
+                            frame.size.width < 400 || frame.size.height < 300 || area <= largest) continue;
+                        largest = area;
+                        windowID = candidate.windowID;
+                    }
                     if (!windowID) printf("%u\t%s\t%s\n", candidate.windowID,
                         candidate.owningApplication.applicationName.UTF8String ?: "", candidate.title.UTF8String ?: "");
                     if (windowID && candidate.windowID == windowID) {
@@ -248,16 +271,21 @@ static bool selectWindow(void) API_AVAILABLE(macos(14.0)) {
         }];
     while (!done) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
     if (windowID && !filter) fprintf(stderr, "Window is unavailable.\n");
-    return !windowID || filter != nil;
+    return (!settingsMode && !windowID) || filter != nil;
 }
 
 static void refreshPreview(void) API_AVAILABLE(macos(14.0)) {
     static double next;
     if (!filter || fetching || !configured || buffers >= 2 || NSProcessInfo.processInfo.systemUptime < next) return;
+    if (settingsMode) {
+        NSRect bounds;
+        if (!settingsBounds(&bounds)) { running = false; return; }
+    }
     fetching = true;
     next = NSProcessInfo.processInfo.systemUptime + 0.1;
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.showsCursor = NO;
+    config.ignoreShadowsSingleWindow = YES;
     config.width = MAX(1, MIN(4096, filter.contentRect.size.width));
     config.height = MAX(1, MIN(4096, filter.contentRect.size.height));
     [SCScreenshotManager captureImageWithFilter:filter configuration:config
@@ -285,16 +313,28 @@ int main(int argc, char **argv) {
         if (argc == 1) {
             buildView(actions);
         } else if (@available(macOS 14.0, *)) {
-            if (argc == 3 && !strcmp(argv[1], "--window")) {
+            if (argc == 2 && !strcmp(argv[1], "--settings")) {
+                settingsMode = true;
+                if (!openSettings()) return 1;
+            } else if (argc == 3 && !strcmp(argv[1], "--window")) {
                 char *end;
                 unsigned long value = strtoul(argv[2], &end, 10);
                 if (*end || !value || value > UINT32_MAX) return 2;
                 windowID = (uint32_t)value;
             } else if (argc != 2 || strcmp(argv[1], "--list")) {
-                fprintf(stderr, "Usage: wayland-appkit [--list | --window ID]\n");
+                fprintf(stderr, "Usage: wayland-appkit [--list | --window ID | --settings]\n");
                 return 2;
             }
-            if (!selectWindow()) return 1;
+            if (settingsMode) {
+                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:6];
+                while (!selectWindow()) {
+                    if (deadline.timeIntervalSinceNow <= 0) {
+                        fprintf(stderr, "No visible System Settings window. Unlock the Mac and open System Settings.\n");
+                        return 1;
+                    }
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+                }
+            } else if (!selectWindow()) return 1;
             if (!windowID) return 0;
         } else {
             fprintf(stderr, "Window previews require macOS 14 or later.\n");
@@ -311,8 +351,8 @@ int main(int argc, char **argv) {
         xdg_surface_add_listener(xdg, &xdgEvents, NULL);
         struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
         xdg_toplevel_add_listener(top, &topEvents, NULL);
-        xdg_toplevel_set_title(top, windowID ? "Mac window (view only)" : "AppKit Notes (temporary)");
-        xdg_toplevel_set_app_id(top, "io.wawona.appkit");
+        xdg_toplevel_set_title(top, settingsMode ? "System Settings (Mac bridge)" : windowID ? "Mac window (view only)" : "AppKit Notes (temporary)");
+        xdg_toplevel_set_app_id(top, settingsMode ? "io.wawona.settings" : "io.wawona.appkit");
         wl_surface_commit(surface);
         while (running) @autoreleasepool {
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
