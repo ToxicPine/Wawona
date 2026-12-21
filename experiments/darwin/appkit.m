@@ -306,6 +306,27 @@ static void refreshPreview(void) API_AVAILABLE(macos(14.0)) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc == 2 && (!strcmp(argv[1], "--permissions") ||
+                          !strcmp(argv[1], "--request-permissions"))) {
+            BOOL request = !strcmp(argv[1], "--request-permissions");
+            if (request && !CGPreflightScreenCaptureAccess()) {
+                fprintf(stderr, "Requesting Screen Recording...\n");
+                CGRequestScreenCaptureAccess();
+            }
+            if (request && !AXIsProcessTrusted()) {
+                fprintf(stderr, "Requesting Accessibility...\n");
+                AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{
+                    (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES
+                });
+            } else if (request && !CGPreflightPostEventAccess()) {
+                CGRequestPostEventAccess();
+            }
+            BOOL screen = CGPreflightScreenCaptureAccess();
+            BOOL access = AXIsProcessTrusted();
+            BOOL post = CGPreflightPostEventAccess();
+            fprintf(stderr, "Screen Recording=%d Accessibility=%d PostEvent=%d\n", screen, access, post);
+            return screen && access && post ? 0 : 1;
+        }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         [NSApp finishLaunching];
@@ -322,7 +343,7 @@ int main(int argc, char **argv) {
                 if (*end || !value || value > UINT32_MAX) return 2;
                 windowID = (uint32_t)value;
             } else if (argc != 2 || strcmp(argv[1], "--list")) {
-                fprintf(stderr, "Usage: wayland-appkit [--list | --window ID | --settings]\n");
+                fprintf(stderr, "Usage: wayland-appkit [--list | --window ID | --settings | --permissions | --request-permissions]\n");
                 return 2;
             }
             if (settingsMode) {

@@ -50,8 +50,12 @@ not load the stock Quartz GDK or its typelibs into the same process.
 
 On macOS 14 or later, run `wayland-appkit --settings` from a **trusted**
 Wayland session. It requires an unlocked desktop, Screen Recording and
-Accessibility for the launching app. The helper checks existing grants,
-never requests them and exits if they are absent. Only the Apple System
+Accessibility for the launching app. Check grants with
+`wayland-appkit --permissions`. The separate, explicit
+`wayland-appkit --request-permissions` command asks macOS for missing
+grants. Neither command captures a window or sends input. After approval,
+rerun `--permissions` from the same environment. The `--settings` command
+exits if access is missing. Only the Apple System
 Settings bundle at its system path is opened. The ordinary `--window ID`
 path remains view-only.
 
