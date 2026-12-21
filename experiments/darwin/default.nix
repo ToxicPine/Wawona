@@ -83,6 +83,7 @@ let
   };
 in
 {
+  appkit = import ./appkit.nix { inherit pkgs wayland; };
   inherit
     wayland
     wlroots

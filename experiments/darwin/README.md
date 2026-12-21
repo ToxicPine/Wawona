@@ -22,3 +22,18 @@ name table for Sway. No physical input devices are opened.
 
 This experiment is independent of the main application build. It does not
 enable GPU rendering, Xwayland, direct device access or app capture.
+
+## AppKit client
+
+Build the package set's `appkit` attribute, then run `wayland-appkit` on the
+child display. This is a native macOS process. Its offscreen NSWindow owns
+an NSTextView and NSButton. AppKit draws into shared memory and Wayland
+delivers keys, clicks and size changes. Text is temporary. The demo maps a
+subset of events, with no clipboard, IME, scrolling or full responder chain.
+It needs a logged-in Mac GUI session and no screen recording permission.
+
+On macOS 14 or newer, `wayland-appkit --list` lists shareable windows and
+`wayland-appkit --window ID` previews one selected window via ScreenCaptureKit.
+This separate, read-only mode requires existing Screen Recording permission.
+It never requests a whole display or forwards input. The source app still
+belongs to WindowServer. Close the preview to stop capture.
