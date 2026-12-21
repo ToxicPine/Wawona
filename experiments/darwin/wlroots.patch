@@ -1,0 +1,348 @@
+--- a/backend/wayland/backend.c
++++ b/backend/wayland/backend.c
+@@ -354,6 +354,12 @@
+ 
+ 	wlr_log(WLR_DEBUG, "Remote wayland global: %s v%" PRIu32, iface, version);
+ 
++	// The host may offer DMA-BUF, but this client only imports wl_shm.
++	if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0 ||
++			strcmp(iface, wl_drm_interface.name) == 0 ||
++			strcmp(iface, wp_linux_drm_syncobj_manager_v1_interface.name) == 0) {
++		return;
++	}
+ 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+ 		wl->compositor = wl_registry_bind(registry, name,
+ 			&wl_compositor_interface, 4);
+--- a/meson.build
++++ b/meson.build
+@@ -97,14 +97,7 @@
+ 	kwargs: wayland_kwargs,
+ )
+ 
+-drm = dependency('libdrm',
+-	version: '>=2.4.129',
+-	fallback: 'libdrm',
+-	default_options: [
+-		'auto_features=disabled',
+-		'tests=false',
+-	],
+-)
++drm = declare_dependency()
+ xkbcommon = dependency('xkbcommon',
+ 	version: '>=1.8.0',
+ 	fallback: 'libxkbcommon',
+@@ -121,7 +114,7 @@
+ 	default_options: ['werror=false'],
+ )
+ math = cc.find_library('m')
+-rt = cc.find_library('rt')
++rt = declare_dependency()
+ 
+ wlr_files = []
+ wlr_deps = [
+@@ -153,8 +146,6 @@
+ 	dependencies: wlr_deps,
+ 	include_directories: [wlr_inc],
+ 	install: true,
+-	link_args: symbols_flag,
+-	link_depends: symbols_file,
+ )
+ 
+ wlr_vars = {}
+--- a/render/allocator/allocator.c
++++ b/render/allocator/allocator.c
+@@ -32,69 +32,6 @@
+ 	wl_signal_init(&alloc->events.destroy);
+ }
+ 
+-/* Re-open the DRM node to avoid GEM handle ref'counting issues. See:
+- * https://gitlab.freedesktop.org/mesa/drm/-/merge_requests/110
+- */
+-static int reopen_drm_node(int drm_fd, bool allow_render_node) {
+-	if (drmIsMaster(drm_fd)) {
+-		// Only recent kernels support empty leases
+-		uint32_t lessee_id;
+-		int lease_fd = drmModeCreateLease(drm_fd, NULL, 0, O_CLOEXEC, &lessee_id);
+-		if (lease_fd >= 0) {
+-			return lease_fd;
+-		} else if (lease_fd != -EINVAL && lease_fd != -EOPNOTSUPP) {
+-			wlr_log_errno(WLR_ERROR, "drmModeCreateLease failed");
+-			return -1;
+-		}
+-		wlr_log(WLR_DEBUG, "drmModeCreateLease failed, "
+-			"falling back to plain open");
+-	}
+-
+-	char *name = NULL;
+-	if (allow_render_node) {
+-		name = drmGetRenderDeviceNameFromFd(drm_fd);
+-	}
+-	if (name == NULL) {
+-		// Either the DRM device has no render node, either the caller wants
+-		// a primary node
+-		name = drmGetDeviceNameFromFd2(drm_fd);
+-		if (name == NULL) {
+-			wlr_log(WLR_ERROR, "drmGetDeviceNameFromFd2 failed");
+-			return -1;
+-		}
+-	}
+-
+-	int new_fd = open(name, O_RDWR | O_CLOEXEC);
+-	if (new_fd < 0) {
+-		wlr_log_errno(WLR_ERROR, "Failed to open DRM node '%s'", name);
+-		free(name);
+-		return -1;
+-	}
+-
+-	free(name);
+-
+-	// If we're using a DRM primary node and we are DRM master (e.g. because
+-	// we're running under the DRM backend), we need to use the legacy DRM
+-	// authentication mechanism to have the permission to manipulate DRM dumb
+-	// buffers.
+-	if (drmIsMaster(drm_fd) && drmGetNodeTypeFromFd(new_fd) == DRM_NODE_PRIMARY) {
+-		drm_magic_t magic;
+-		if (drmGetMagic(new_fd, &magic) < 0) {
+-			wlr_log_errno(WLR_ERROR, "drmGetMagic failed");
+-			close(new_fd);
+-			return -1;
+-		}
+-
+-		if (drmAuthMagic(drm_fd, magic) < 0) {
+-			wlr_log_errno(WLR_ERROR, "drmAuthMagic failed");
+-			close(new_fd);
+-			return -1;
+-		}
+-	}
+-
+-	return new_fd;
+-}
+-
+ struct wlr_allocator *wlr_allocator_autocreate(struct wlr_backend *backend,
+ 		struct wlr_renderer *renderer) {
+ 	uint32_t backend_caps = backend->buffer_caps;
+@@ -134,21 +71,6 @@
+ 			return alloc;
+ 		}
+ 		wlr_log(WLR_DEBUG, "Failed to create shm allocator");
+-	}
+-
+-	uint32_t drm_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_DATA_PTR;
+-	if ((backend_caps & drm_caps) && (renderer_caps & drm_caps)
+-			&& drm_fd >= 0 && drmIsMaster(drm_fd)) {
+-		wlr_log(WLR_DEBUG, "Trying to create drm dumb allocator");
+-		int dumb_fd = reopen_drm_node(drm_fd, false);
+-		if (dumb_fd < 0) {
+-			return NULL;
+-		}
+-		if ((alloc = wlr_drm_dumb_allocator_create(dumb_fd)) != NULL) {
+-			return alloc;
+-		}
+-		close(dumb_fd);
+-		wlr_log(WLR_DEBUG, "Failed to create drm dumb allocator");
+ 	}
+ 
+ 	uint32_t udmabuf_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
+--- a/render/allocator/meson.build
++++ b/render/allocator/meson.build
+@@ -8,7 +8,6 @@
+ wlr_files += files(
+ 	'allocator.c',
+ 	'shm.c',
+-	'drm_dumb.c',
+ )
+ 
+ gbm = disabler()
+--- a/render/darwin.c
++++ b/render/darwin.c
+@@ -0,0 +1,118 @@
++// No kernel DRM nodes on a nested Darwin display. libdrm's public types and
++// FourCC codes are still used by wlroots even with GPU backends disabled.
++#include <errno.h>
++#include <stdlib.h>
++#include <xf86drm.h>
++
++char *drmGetFormatName(uint32_t format) {
++	char *name = malloc(5);
++	if (name) {
++		for (int i = 0; i < 4; i++) {
++			name[i] = (format >> (8 * i)) & 0x7f;
++		}
++		name[4] = 0;
++	}
++	return name;
++}
++
++int drmGetDevices2(uint32_t flags, drmDevicePtr devices[], int max_devices) {
++	return 0;
++}
++
++int drmGetDeviceFromDevId(dev_t dev_id, uint32_t flags, drmDevicePtr *device) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmGetDevice2(int fd, uint32_t flags, drmDevicePtr *device) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++void drmFreeDevice(drmDevicePtr *device) {
++	return;
++}
++
++char *drmGetRenderDeviceNameFromFd(int fd) {
++	errno = ENOTSUP;
++	return NULL;
++}
++
++int drmGetNodeTypeFromFd(int fd) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmGetCap(int fd, uint64_t capability, uint64_t *value) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmIoctl(int fd, unsigned long request, void *arg) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmCloseBufferHandle(int fd, uint32_t handle) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++drmVersionPtr drmGetVersion(int fd) {
++	errno = ENOTSUP;
++	return NULL;
++}
++
++void drmFreeVersion(drmVersionPtr version) {
++	return;
++}
++
++int drmSyncobjCreate(int fd, uint32_t flags, uint32_t *handle) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjDestroy(int fd, uint32_t handle) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjExportSyncFile(int fd, uint32_t handle, int *sync_file_fd) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjFDToHandle(int fd, int obj_fd, uint32_t *handle) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjHandleToFD(int fd, uint32_t handle, int *obj_fd) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjImportSyncFile(int fd, uint32_t handle, int sync_file_fd) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjTimelineSignal(int fd, const uint32_t *handles, uint64_t *points, uint32_t handle_count) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points, unsigned num_handles, int64_t timeout_nsec, unsigned flags, uint32_t *first_signaled) {
++	errno = ENOTSUP;
++	return -1;
++}
++
++int drmSyncobjTransfer(int fd, uint32_t dst_handle, uint64_t dst_point, uint32_t src_handle, uint64_t src_point, uint32_t flags) {
++	errno = ENOTSUP;
++	return -1;
++}
+--- a/render/meson.build
++++ b/render/meson.build
+@@ -7,6 +7,7 @@
+ 
+ wlr_files += files(
+ 	'color.c',
++	'darwin.c',
+ 	'dmabuf.c',
+ 	'drm_format_set.c',
+ 	'drm_syncobj_merger.c',
+--- a/util/shm.c
++++ b/util/shm.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <string.h>
+@@ -57,40 +58,26 @@
+ }
+ 
+ bool allocate_shm_file_pair(size_t size, int *rw_fd_ptr, int *ro_fd_ptr) {
+-	char name[] = RANDNAME_PATTERN;
+-	int rw_fd = excl_shm_open(name);
++	// Darwin POSIX shm objects do not support fchmod. Use a private file
++	// for the keymap, opening a read-only handle before removing its name.
++	char name[] = "/tmp/wlr-keymap.XXXXXXXX";
++	int rw_fd = mkstemp(name);
+ 	if (rw_fd < 0) {
+ 		return false;
+ 	}
+-
+-	// CLOEXEC is guaranteed to be set by shm_open
+-	int ro_fd = shm_open(name, O_RDONLY, 0);
+-	if (ro_fd < 0) {
+-		shm_unlink(name);
++	int ro_fd = open(name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
++	int ret = unlink(name);
++	struct stat rw, ro;
++	if (ro_fd < 0 || ret < 0 || fstat(rw_fd, &rw) || fstat(ro_fd, &ro)
++			|| rw.st_dev != ro.st_dev || rw.st_ino != ro.st_ino
++			|| fcntl(rw_fd, F_SETFD, FD_CLOEXEC) || fchmod(rw_fd, 0)
++			|| ftruncate(rw_fd, size)) {
+ 		close(rw_fd);
++		if (ro_fd >= 0) {
++			close(ro_fd);
++		}
+ 		return false;
+ 	}
+-
+-	shm_unlink(name);
+-
+-	// Make sure the file cannot be re-opened in read-write mode (e.g. via
+-	// "/proc/self/fd/" on Linux)
+-	if (fchmod(rw_fd, 0) != 0) {
+-		close(rw_fd);
+-		close(ro_fd);
+-		return false;
+-	}
+-
+-	int ret;
+-	do {
+-		ret = ftruncate(rw_fd, size);
+-	} while (ret < 0 && errno == EINTR);
+-	if (ret < 0) {
+-		close(rw_fd);
+-		close(ro_fd);
+-		return false;
+-	}
+-
+ 	*rw_fd_ptr = rw_fd;
+ 	*ro_fd_ptr = ro_fd;
+ 	return true;

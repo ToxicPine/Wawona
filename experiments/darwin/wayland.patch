@@ -1,0 +1,84 @@
+--- a/meson.build
++++ b/meson.build
+@@ -20,7 +20,7 @@
+ config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
+ 
+ cc_args = []
+-if host_machine.system() not in ['freebsd', 'openbsd']
++if host_machine.system() not in ['freebsd', 'openbsd', 'darwin']
+ 	cc_args += ['-D_POSIX_C_SOURCE=200809L']
+ endif
+ add_project_arguments(cc_args, language: 'c')
+@@ -74,7 +74,7 @@
+ config_h.set10('HAVE_BROKEN_MSG_CMSG_CLOEXEC', have_broken_msg_cmsg_cloexec)
+ 
+ if get_option('libraries')
+-	if host_machine.system() in ['freebsd', 'openbsd']
++	if host_machine.system() in ['freebsd', 'openbsd', 'darwin']
+ 		# When building for FreeBSD, epoll(7) is provided by a userspace
+ 		# wrapper around kqueue(2).
+ 		epoll_dep = dependency('epoll-shim')
+--- a/src/event-loop.c
++++ b/src/event-loop.c
+@@ -37,6 +37,9 @@
+ #include <sys/epoll.h>
+ #include <sys/signalfd.h>
+ #include <sys/timerfd.h>
++#ifdef __APPLE__
++struct itimerspec { struct timespec it_interval, it_value; };
++#endif
+ #include <unistd.h>
+ #include "timespec-util.h"
+ #include "wayland-util.h"
+--- a/src/wayland-client.c
++++ b/src/wayland-client.c
+@@ -39,6 +39,7 @@
+ #include <ctype.h>
+ #include <fcntl.h>
+ #include <poll.h>
++#include <epoll-shim/detail/poll.h>
+ #include <pthread.h>
+ 
+ #include "wayland-util.h"
+--- a/src/wayland-os.c
++++ b/src/wayland-os.c
+@@ -75,12 +75,14 @@
+ {
+ 	int fd;
+ 
++	#ifdef SOCK_CLOEXEC
+ 	fd = wl_socket(domain, type | SOCK_CLOEXEC, protocol);
+ 	if (fd >= 0)
+ 		return fd;
+ 	if (errno != EINVAL)
+ 		return -1;
+ 
++#endif
+ 	fd = wl_socket(domain, type, protocol);
+ 	return set_cloexec_or_close(fd);
+ }
+@@ -106,6 +108,15 @@
+ #endif
+ 	return 0;
+ }
++#elif defined(__APPLE__)
++int
++wl_os_socket_peercred(int sockfd, uid_t *uid, gid_t *gid, pid_t *pid)
++{
++	socklen_t len = sizeof(*pid);
++	if (getpeereid(sockfd, uid, gid) < 0)
++		return -1;
++	return getsockopt(sockfd, SOL_LOCAL, LOCAL_PEERPID, pid, &len);
++}
+ #elif defined(SO_PEERCRED)
+ int
+ wl_os_socket_peercred(int sockfd, uid_t *uid, gid_t *gid, pid_t *pid)
+@@ -178,7 +189,7 @@
+ ssize_t
+ wl_os_recvmsg_cloexec(int sockfd, struct msghdr *msg, int flags)
+ {
+-#if HAVE_BROKEN_MSG_CMSG_CLOEXEC
++#if !defined(MSG_CMSG_CLOEXEC) || HAVE_BROKEN_MSG_CMSG_CLOEXEC
+ 	/*
+ 	 * FreeBSD had a broken implementation of MSG_CMSG_CLOEXEC between 2015
+ 	 * and 2021, so we have to use the non-MSG_CMSG_CLOEXEC fallback

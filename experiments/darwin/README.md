@@ -1,0 +1,24 @@
+# Native nested wlroots experiment
+
+This directory is a standalone Nix package set for a Wayland client running
+on Darwin. Pass the caller's pinned nixpkgs as `pkgs` to `default.nix`.
+The tested versions are Wayland 1.25, wlroots 0.20.3 and grim 1.5.
+Use a regular windowed Wawona instance. No root access, kernel DRM devices,
+desktop takeover or SIP changes are needed.
+
+The wlroots build uses the Wayland or headless backend with Pixman and
+shared memory. The Wayland patch uses kqueue via epoll-shim, retrieves the
+peer PID with LOCAL_PEERPID and sets close-on-exec on received descriptors.
+The host can offer Linux buffer protocols. This build deliberately skips
+binding them. The unconditionally linked libdrm entry points report no
+devices or unsupported operations. The keyboard map uses a temporary unlinked
+file because Darwin's POSIX shared memory does not implement fchmod.
+
+For a compositor using this package set, export WLR_BACKENDS=wayland and
+WLR_RENDERER=pixman. Set WAYLAND_DISPLAY to the absolute host socket and
+give the child its own private XDG_RUNTIME_DIR. Connect applications and
+grim to the child socket. The native headers include a small mouse button
+name table for Sway. No physical input devices are opened.
+
+This experiment is independent of the main application build. It does not
+enable GPU rendering, Xwayland, direct device access or app capture.
