@@ -92,3 +92,11 @@ in
     headers
     ;
 }
+// import ./gtk.nix {
+  inherit
+    pkgs
+    wayland
+    headers
+    build
+    ;
+}

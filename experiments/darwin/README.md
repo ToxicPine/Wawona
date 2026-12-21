@@ -37,3 +37,11 @@ On macOS 14 or newer, `wayland-appkit --list` lists shareable windows and
 This separate, read-only mode requires existing Screen Recording permission.
 It never requests a whole display or forwards input. The source app still
 belongs to WindowServer. Close the preview to stop capture.
+
+## GTK layer surfaces
+
+The `gtk` and `layer` attributes build GTK 3.24 and gtk-layer-shell with
+Wayland on Darwin, including their GObject introspection data. Use them
+together, with GDK_BACKEND=wayland and GDK_GL=disable. This is a Cairo
+path. The EGL headers let GTK compile, with no EGL driver provided. Do
+not load the stock Quartz GDK or its typelibs into the same process.
