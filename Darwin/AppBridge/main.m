@@ -78,6 +78,8 @@ static void accessibilityChanged(AXObserverRef observer, AXUIElementRef element,
 
 - (void)attach:(NSRunningApplication *)app {
   if (!app) fail(@"the application is no longer running");
+  // macOS runs one instance and has just told it to open whatever was asked for.
+  if (!ClaimApplication(app.processIdentifier)) exit(0);
   _app = app;
   AXUIElementRef element = AXUIElementCreateApplication(app.processIdentifier);
   AXUIElementSetMessagingTimeout(element, 2);
@@ -352,7 +354,7 @@ static void identify(id element, NSString *type, NSMutableDictionary<NSNumber *,
 
 static void usage(void) {
   fputs("Usage: wawona-app [--] BUNDLE-ID|PATH [DOCUMENT...]\n       wawona-app --pid PID\n"
-        "       wawona-app --clipboard\n", stderr);
+        "       wawona-app --all\n       wawona-app --clipboard\n", stderr);
   exit(2);
 }
 
@@ -360,6 +362,7 @@ int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc == 2 && strcmp(argv[1], "--stage") == 0) return StageRun();
     if (argc == 2 && strcmp(argv[1], "--clipboard") == 0) fail(ClipboardRun());
+    if (argc == 2 && strcmp(argv[1], "--all") == 0) fail(AdoptRun());
     int i = 1;
     if (i + 1 < argc && strcmp(argv[i], "--pid") == 0) {
       char *end;

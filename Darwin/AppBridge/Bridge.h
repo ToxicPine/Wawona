@@ -99,6 +99,12 @@ void StageJoin(void);
 BOOL StagePlace(CGWindowID window, NSPoint *origin);
 int StageRun(void);
 
+// Bridges every application with a window until the session ends. Returns only
+// on failure.
+NSString *AdoptRun(void);
+// One process shows an application. Returns whether it is this one.
+BOOL ClaimApplication(pid_t app);
+
 // Shares the clipboard until the session ends. Returns only on failure.
 NSString *ClipboardRun(void);
 

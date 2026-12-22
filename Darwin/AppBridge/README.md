@@ -9,12 +9,16 @@ popovers become popups.
 wawona-app com.apple.systempreferences
 wawona-app /System/Applications/TextEdit.app ~/notes.txt
 wawona-app --pid 1234
+wawona-app --all
 ```
 
 It needs macOS's Accessibility and Screen Recording permissions. Errors are
 JSON lines on stderr with an `error` message.
 
 ## How it works
+
+`--all` adopts every application that opens a window, whatever started it. Run
+one for a whole desktop.
 
 One process serves one application, so the compositor sees a separate client
 with its own app ID.
