@@ -2,6 +2,7 @@
 // screen. The Rust core speaks Wayland. This file owns the process lifecycle.
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <dlfcn.h>
 #import <spawn.h>
 #import <sys/wait.h>
 #import "DesktopWindow.h"
@@ -323,6 +324,29 @@ static struct {
 }
 @end
 
+// macOS grants permissions to whatever launched a process first: a terminal, or
+// the shell inside a login item. Start over as this application, so that the
+// user sees its name and allows nothing else.
+static void takeResponsibility(char **arguments) {
+  static const char done[] = "WAWONA_RESPONSIBLE";
+  if (getenv(done)) {
+    unsetenv(done);
+    return;
+  }
+  int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
+  if (!disclaim) return;
+  setenv(done, "1", 1);
+  posix_spawnattr_t attributes;
+  posix_spawnattr_init(&attributes);
+  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETEXEC);
+  disclaim(&attributes, 1);
+  posix_spawn(NULL, NSBundle.mainBundle.executablePath.fileSystemRepresentation, NULL, &attributes, arguments,
+              environ);
+  // Only a failure returns.
+  posix_spawnattr_destroy(&attributes);
+  unsetenv(done);
+}
+
 static void usage(void) {
   fputs("Usage: wawona-desktop [--title TITLE] [--icon FILE] [--size WIDTHxHEIGHT]\n"
         "                      [--fullscreen] [--capture-keys] [--pc-modifiers]\n"
@@ -356,6 +380,7 @@ int main(int argc, char **argv) {
     if (i >= argc) usage();
     options.command = argv + i;
     options.arguments = argv;
+    takeResponsibility(argv);
 
     Host *host = (Host *)[Host sharedApplication];
     host.delegate = host;
