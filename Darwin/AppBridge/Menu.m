@@ -47,6 +47,35 @@ static NSString *glyphFor(NSInteger key) {
   return nil;
 }
 
+// Shortcuts can also name such a key by its control or function character.
+static NSString *legible(NSString *key) {
+  if ([key isEqual:@"\U0001F310"]) return @"fn";
+  switch ([key characterAtIndex:0]) {
+    case 0x03: return @"⌤";
+    case 0x08:
+    case 0x7f: return @"⌫";
+    case '\t':
+    case 0x19: return @"⇥";
+    case '\r':
+    case '\n': return @"↩";
+    case 0x1b: return @"⎋";
+    case ' ': return @"Space";
+    case NSUpArrowFunctionKey: return @"↑";
+    case NSDownArrowFunctionKey: return @"↓";
+    case NSLeftArrowFunctionKey: return @"←";
+    case NSRightArrowFunctionKey: return @"→";
+    case NSDeleteFunctionKey: return @"⌦";
+    case NSHomeFunctionKey: return @"↖";
+    case NSEndFunctionKey: return @"↘";
+    case NSPageUpFunctionKey: return @"⇞";
+    case NSPageDownFunctionKey: return @"⇟";
+  }
+  unichar first = [key characterAtIndex:0];
+  if (first >= NSF1FunctionKey && first <= NSF35FunctionKey)
+    return [NSString stringWithFormat:@"F%d", first - NSF1FunctionKey + 1];
+  return first < 0x20 ? nil : key;
+}
+
 @interface MenuClient : NSObject
 @property int fd;
 @property dispatch_source_t source;
@@ -221,12 +250,13 @@ static NSString *glyphFor(NSInteger key) {
       @"submenu" : @(children.count > 0),
     } mutableCopy];
     if (text(5).length) item[@"mark"] = text(5);
-    NSString *key = text(2).length ? text(2) : number(4) ? glyphFor(number(4).integerValue) : nil;
+    NSString *key = text(2).length ? legible(text(2)) : number(4) ? glyphFor(number(4).integerValue) : nil;
     if (key) {
       // Command is implied unless its own bit removes it.
       NSInteger bits = number(3).integerValue;
       item[@"key"] = key;
       NSMutableArray *held = [NSMutableArray new];
+      if (bits & 1 << 4) [held addObject:@"function"];  // Has no public name.
       if (bits & kAXMenuItemModifierControl) [held addObject:@"control"];
       if (bits & kAXMenuItemModifierOption) [held addObject:@"option"];
       if (bits & kAXMenuItemModifierShift) [held addObject:@"shift"];
