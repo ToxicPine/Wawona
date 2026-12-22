@@ -181,6 +181,28 @@ pub extern "C" fn WWNCoreProcessEvents(core: *mut WWNCore) -> bool {
     }
 }
 
+/// Copy the descriptors to watch into `fds`. Each one becomes readable when
+/// `WWNCoreProcessEvents` has work. They belong to the core: never close them,
+/// and stop watching before `WWNCoreStop`.
+/// Returns the number available, which may exceed `capacity`.
+#[no_mangle]
+pub extern "C" fn WWNCoreGetPollFds(core: *mut WWNCore, fds: *mut i32, capacity: usize) -> usize {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if core.is_null() {
+            return 0;
+        }
+        let core = unsafe { &*core };
+        let available = core.poll_fds();
+        if !fds.is_null() {
+            for (index, fd) in available.iter().take(capacity).enumerate() {
+                unsafe { fds.add(index).write(*fd) };
+            }
+        }
+        available.len()
+    }))
+    .unwrap_or(0)
+}
+
 /// Set output size
 #[no_mangle]
 pub extern "C" fn WWNCoreSetOutputSize(core: *mut WWNCore, width: u32, height: u32, scale: f32) {
