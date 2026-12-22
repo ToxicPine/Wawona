@@ -353,9 +353,14 @@ static void pointerMotion(void *data, struct wl_pointer *pointer, uint32_t time,
                           wl_fixed_t y) {
   [pointerTarget pointerMoved:NSMakePoint(wl_fixed_to_double(x), wl_fixed_to_double(y))];
 }
+static NSMutableIndexSet *heldButtons;
 static void pointerButton(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
                           uint32_t button, uint32_t state) {
-  [pointerTarget pointerButton:button pressed:state == WL_POINTER_BUTTON_STATE_PRESSED];
+  BOOL pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+  if (!heldButtons) heldButtons = [NSMutableIndexSet new];
+  if (pressed) [heldButtons addIndex:button];
+  else [heldButtons removeIndex:button];
+  [pointerTarget pointerButton:button pressed:pressed];
 }
 static void pointerAxis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t direction,
                         wl_fixed_t value) {
@@ -491,7 +496,33 @@ static const struct wl_keyboard_listener keyboardEvents = {
 
 #pragma mark Connection
 
+// A remote session's devices go with its connection, and new ones come back.
+static void losePointer(void) {
+  [heldButtons enumerateIndexesUsingBlock:^(NSUInteger button, BOOL *stop) {
+    [pointerTarget pointerButton:(uint32_t)button pressed:NO];
+  }];
+  [heldButtons removeAllIndexes];
+  pointerLeave(NULL, wayland.pointer, 0, NULL);
+  if (wl_pointer_get_version(wayland.pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
+    wl_pointer_release(wayland.pointer);
+  else
+    wl_pointer_destroy(wayland.pointer);
+  wayland.pointer = NULL;
+}
+static void loseKeyboard(void) {
+  modifiers = 0;
+  [keyboardTarget flags:modifiers];
+  keyboardLeave(NULL, wayland.keyboard, 0, NULL);
+  if (wl_keyboard_get_version(wayland.keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION)
+    wl_keyboard_release(wayland.keyboard);
+  else
+    wl_keyboard_destroy(wayland.keyboard);
+  wayland.keyboard = NULL;
+}
+
 static void seatCapabilities(void *data, struct wl_seat *seat, uint32_t capabilities) {
+  if (!(capabilities & WL_SEAT_CAPABILITY_POINTER) && wayland.pointer) losePointer();
+  if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && wayland.keyboard) loseKeyboard();
   if (capabilities & WL_SEAT_CAPABILITY_POINTER && !wayland.pointer) {
     wayland.pointer = wl_seat_get_pointer(seat);
     wl_pointer_add_listener(wayland.pointer, &pointerEvents, NULL);
