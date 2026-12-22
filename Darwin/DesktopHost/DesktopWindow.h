@@ -22,3 +22,4 @@
 
 NSCursor *DesktopCursor(uint32_t shape);
 void DesktopApplyKeyboardLayout(void);
+extern BOOL DesktopPCModifiers;

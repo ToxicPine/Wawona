@@ -56,6 +56,8 @@ static struct {
   DesktopApplyKeyboardLayout();
   // This window needs no guest frames, so keep that shared socket closed.
   setenv("WWN_BRIDGE_PRESENT", "0", 1);
+  // Lets clients that know about it, such as the app bridge, undo the order.
+  if (DesktopPCModifiers) setenv("WAWONA_MODIFIERS", "pc", 1);
   _core = WWNCoreNew();
   WWNCoreSetForceSSD(_core, true);
   NSScreen *screen = NSScreen.mainScreen;
@@ -235,7 +237,7 @@ static struct {
   [self readPasteboard];
   if (options.fullscreen)
     self.presentationOptions = NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar;
-  // Sway needs Command as Super, including chords macOS usually keeps.
+  // The compositor wants every chord, including those macOS usually keeps.
   if (options.captureKeys && !_hotKeys && AXIsProcessTrusted())
     _hotKeys = PushSymbolicHotKeyMode(kHIHotKeyModeAllDisabled);
 }
@@ -264,7 +266,8 @@ static struct {
 
 static void usage(void) {
   fputs("Usage: wawona-desktop [--title TITLE] [--icon FILE] [--size WIDTHxHEIGHT]\n"
-        "                      [--fullscreen] [--capture-keys] [--] COMMAND [ARGUMENT...]\n",
+        "                      [--fullscreen] [--capture-keys] [--pc-modifiers]\n"
+        "                      [--] COMMAND [ARGUMENT...]\n",
         stderr);
   exit(2);
 }
@@ -280,6 +283,7 @@ int main(int argc, char **argv) {
       }
       if ([flag isEqual:@"--fullscreen"]) options.fullscreen = YES;
       else if ([flag isEqual:@"--capture-keys"]) options.captureKeys = YES;
+      else if ([flag isEqual:@"--pc-modifiers"]) DesktopPCModifiers = YES;
       else if (i + 1 >= argc) usage();
       else if ([flag isEqual:@"--title"]) options.title = @(argv[++i]);
       else if ([flag isEqual:@"--icon"]) options.icon = [[NSImage alloc] initWithContentsOfFile:@(argv[++i])];

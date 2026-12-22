@@ -67,6 +67,16 @@ NSCursor *DesktopCursor(uint32_t shape) {
   }
   return NSCursor.arrowCursor;
 }
+// Whether modifiers keep the order of a PC keyboard: Control, Super, Alt.
+BOOL DesktopPCModifiers;
+
+static uint32_t linuxCode(uint16_t key) {
+  if (DesktopPCModifiers) {
+    if (key == kVK_Option) return 125;                             // KEY_LEFTMETA
+    if (key == kVK_Command || key == kVK_RightCommand) return 56;  // KEY_LEFTALT
+  }
+  return key < 128 ? kEvdev[key] : 0;
+}
 
 // Sample the current layout so clients receive the matching XKB keymap.
 void DesktopApplyKeyboardLayout(void) {
@@ -288,7 +298,7 @@ void DesktopApplyKeyboardLayout(void) {
 #pragma mark Keyboard
 
 - (void)send:(uint16_t)key pressed:(BOOL)pressed {
-  uint32_t code = key < 128 ? kEvdev[key] : 0;
+  uint32_t code = linuxCode(key);
   if (!code || [_held containsIndex:key] == pressed) return;
   if (pressed) [_held addIndex:key];
   else [_held removeIndex:key];
