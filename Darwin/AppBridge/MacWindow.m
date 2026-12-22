@@ -14,7 +14,7 @@ static __weak MacWindow *latest;
   id _element;
   Capture *_capture;
   NSSize _requested;
-  BOOL _resizing, _closed, _activated, _focused, _clickedOutsideHosted;
+  BOOL _resizing, _closed, _activated, _clickedOutsideHosted;
   NSPoint _pointer;
   uint32_t _pressed;
   NSInteger _clicks;

@@ -31,6 +31,8 @@ typedef NS_ENUM(NSInteger, WindowKind) {
                       parent:(Surface *)parent;
 - (instancetype)initPopup:(NSRect)rect parent:(Surface *)parent;
 - (void)setTitle:(NSString *)title;
+// Ask for focus. The compositor may only mark the window instead.
+- (void)activate;
 - (void)setMinimum:(NSSize)minimum maximum:(NSSize)maximum;
 - (void)show:(IOSurfaceRef)frame size:(NSSize)size;
 - (void)destroy;
@@ -79,6 +81,7 @@ CGEventFlags WaylandModifiers(void);
 @property NSRect bounds;  // Global, top-left origin, in points.
 @property(copy) NSString *title;
 @property HostedWindow *hosted;
+@property(readonly) BOOL focused;
 - (instancetype)initWithID:(CGWindowID)identifier
                       kind:(WindowKind)kind
                     bounds:(NSRect)bounds

@@ -2,6 +2,7 @@
 #import <Carbon/Carbon.h>
 #import <sys/mman.h>
 #import "viewporter-client-protocol.h"
+#import "xdg-activation-v1-client-protocol.h"
 #import "xdg-decoration-unstable-v1-client-protocol.h"
 #import "xdg-shell-client-protocol.h"
 
@@ -13,12 +14,16 @@ static struct {
   struct wl_seat *seat;
   struct wp_viewporter *viewporter;
   struct zxdg_decoration_manager_v1 *decorations;
+  struct xdg_activation_v1 *activation;
   struct wl_pointer *pointer;
   struct wl_keyboard *keyboard;
 } wayland;
 
 static NSMapTable<NSValue *, id<InputTarget>> *targets;
 static id<InputTarget> pointerTarget, keyboardTarget;
+// What an activation request has to show for itself.
+static struct wl_surface *keyboardSurface;
+static uint32_t lastSerial;
 static CGEventFlags modifiers;
 static BOOL rightAlt;
 
@@ -99,6 +104,13 @@ static void addBacking(uint8_t *pixels, int width, int height) {
 }
 
 #pragma mark Surfaces
+
+static void activationReady(void *data, struct xdg_activation_token_v1 *token, const char *name) {
+  Surface *surface = (__bridge_transfer Surface *)data;
+  if (surface.handle) xdg_activation_v1_activate(wayland.activation, name, surface.handle);
+  xdg_activation_token_v1_destroy(token);
+}
+static const struct xdg_activation_token_v1_listener activationEvents = {activationReady};
 
 @implementation Surface {
   struct xdg_popup *_popup;
@@ -197,6 +209,18 @@ static const struct wl_callback_listener frameEvents = {frameDone};
     wl_surface_commit(_handle);
   }
   return self;
+}
+
+- (void)activate {
+  if (!wayland.activation) return;
+  struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(wayland.activation);
+  xdg_activation_token_v1_add_listener(token, &activationEvents, (__bridge_retained void *)self);
+  if (keyboardSurface) {
+    xdg_activation_token_v1_set_serial(token, lastSerial, wayland.seat);
+    xdg_activation_token_v1_set_surface(token, keyboardSurface);
+  }
+  xdg_activation_token_v1_commit(token);
+  WaylandFlush();
 }
 
 - (void)setTitle:(NSString *)title {
@@ -391,6 +415,8 @@ static void keyboardKeymap(void *data, struct wl_keyboard *keyboard, uint32_t fo
 static void keyboardEnter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
                           struct wl_surface *surface, struct wl_array *keys) {
   keyboardTarget = targetFor(surface);
+  keyboardSurface = surface;
+  lastSerial = serial;
   rightAlt = NO;
   uint32_t *held;
   wl_array_for_each(held, keys) if (*held == 100) rightAlt = YES;  // KEY_RIGHTALT
@@ -401,9 +427,11 @@ static void keyboardLeave(void *data, struct wl_keyboard *keyboard, uint32_t ser
   stopRepeat();
   [keyboardTarget keyboardLeft];
   keyboardTarget = nil;
+  keyboardSurface = NULL;
 }
 static void keyboardKey(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
                         uint32_t code, uint32_t state) {
+  lastSerial = serial;
   uint16_t key = virtualKey(code);
   BOOL pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
   if (code == 100) rightAlt = pressed;
@@ -468,6 +496,7 @@ static void globalAdded(void *data, struct wl_registry *registry, uint32_t name,
       {&wl_seat_interface, &wayland.seat, 5},
       {&wp_viewporter_interface, &wayland.viewporter, 1},
       {&zxdg_decoration_manager_v1_interface, &wayland.decorations, 1},
+      {&xdg_activation_v1_interface, &wayland.activation, 1},
   };
   for (size_t i = 0; i < sizeof(wanted) / sizeof(*wanted); i++) {
     void **slot = wanted[i].slot;

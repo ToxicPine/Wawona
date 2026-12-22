@@ -73,7 +73,11 @@ static void fail(NSString *message) {
 static void accessibilityChanged(AXObserverRef observer, AXUIElementRef element, CFStringRef name,
                                  void *context) {
   WindowsMayChange();
-  if (CFEqual(name, kAXFocusedWindowChangedNotification)) [((__bridge MenuServer *)context) refresh];
+  if (CFEqual(name, kAXApplicationDeactivatedNotification)) return [bridge focusAgain];
+  if (!CFEqual(name, kAXFocusedWindowChangedNotification)) return;
+  [((__bridge MenuServer *)context) refresh];
+  CGWindowID window;
+  if (_AXUIElementGetWindow(element, &window) == kAXErrorSuccess) [bridge focusMoved:window];
 }
 
 - (void)attach:(NSRunningApplication *)app {
@@ -116,6 +120,7 @@ static void accessibilityChanged(AXObserverRef observer, AXUIElementRef element,
     (__bridge id)kAXMenuOpenedNotification, (__bridge id)kAXMenuClosedNotification,
     (__bridge id)kAXSheetCreatedNotification, (__bridge id)kAXWindowMiniaturizedNotification,
     (__bridge id)kAXWindowDeminiaturizedNotification, (__bridge id)kAXCreatedNotification,
+    (__bridge id)kAXApplicationDeactivatedNotification,
   ];
   BOOL ready = YES;
   for (id name in names) {
@@ -147,6 +152,23 @@ void WindowsMayChange(void) { [bridge scanFor:0.6]; }
 }
 
 #pragma mark Windows
+
+// The application chose another of its windows, for example to show a document
+// it was told to open. Keys go to whatever it chose, so settle on one answer.
+- (void)focusMoved:(CGWindowID)identifier {
+  MacWindow *window = _windows[@(identifier)];
+  if (!window || window.kind != WindowKindTopLevel || window.focused) return;
+  [window.surface activate];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 3), dispatch_get_main_queue(), ^{
+    if (!window.focused) [self focusAgain];
+  });
+}
+
+// Something else became the active application for macOS, but not here.
+- (void)focusAgain {
+  for (MacWindow *each in _windows.allValues)
+    if (each.focused) return [each keyboardEntered];
+}
 
 - (void)scan {
   if (!_app) return;
