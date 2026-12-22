@@ -187,22 +187,6 @@ fn platform_pointer_surface_local(
     apply_geometry_offset(state, window_id, view_x, view_y)
 }
 
-/// Map compositor-global pointer coordinates to surface-local coordinates
-/// for wl_pointer enter/motion events.
-fn pointer_surface_local_coords(
-    state: &mut CompositorState,
-    global_x: f64,
-    global_y: f64,
-    focus_sid: Option<u32>,
-) -> (f64, f64) {
-    if let Some((sid, lx, ly)) = state.find_surface_at(global_x, global_y) {
-        if focus_sid.is_none_or(|f| f == sid) {
-            return (lx, ly);
-        }
-    }
-    (global_x, global_y)
-}
-
 fn pointer_focus_origin(
     state: &CompositorState,
     surface_id: u32,
@@ -3148,13 +3132,11 @@ fn deliver_pointer_motion_to_clients(
     state.deliver_pointer_motion(timestamp_ms, lx, ly);
 }
 
-/// Push a pointer motion at the seat's current global position so clients
-/// (e.g. nested Weston desktop-shell) see coordinates before button events.
+/// Repeat the last pointer motion so clients (e.g. nested Weston desktop-shell)
+/// see coordinates before button events. `inject_pointer_motion` already stored
+/// them relative to the surface, so the window's own position plays no part.
 fn dispatch_pointer_motion_at_seat(state: &mut CompositorState, timestamp_ms: u32, _serial: u32) {
-    let focus_sid = state.seat.pointer.focus;
-    let sx = state.seat.pointer.x;
-    let sy = state.seat.pointer.y;
-    let (lx, ly) = pointer_surface_local_coords(state, sx, sy, focus_sid);
+    let (lx, ly) = (state.seat.pointer.x, state.seat.pointer.y);
     state.seat.pointer.focus_x = lx;
     state.seat.pointer.focus_y = ly;
     deliver_pointer_motion_to_clients(state, timestamp_ms, lx, ly);
@@ -3185,9 +3167,8 @@ fn ensure_pointer_focus(
         return;
     }
 
-    let x = state.seat.pointer.x;
-    let y = state.seat.pointer.y;
-    let (lx, ly) = pointer_surface_local_coords(state, x, y, Some(target_sid));
+    // Surface-local already. See dispatch_pointer_motion_at_seat.
+    let (lx, ly) = (state.seat.pointer.x, state.seat.pointer.y);
     focus_pointer_surface(state, target_sid, lx, ly, serial_fn);
 }
 
@@ -6318,6 +6299,30 @@ mod tests {
         let (x, y) = apply_geometry_offset(&state, WindowId { id: wid as u64 }, 100.0, 50.0);
         assert_eq!(x, 110.0);
         assert_eq!(y, 82.0);
+    }
+
+    #[test]
+    fn repeated_motion_ignores_the_position_of_the_window() {
+        use crate::core::surface::Surface;
+        use std::sync::{Arc, RwLock};
+        let mut state = CompositorState::new(None);
+        let mut surface = Surface::new(1, None, None);
+        surface.current.width = 800;
+        surface.current.height = 600;
+        state.surfaces.insert(1, Arc::new(RwLock::new(surface)));
+        let mut window = crate::core::window::Window::new(42, 1);
+        (window.x, window.y) = (0, 59);
+        (window.width, window.height) = (800, 600);
+        state.windows.insert(42, Arc::new(RwLock::new(window)));
+        state.surface_to_window.insert(1, 42);
+        state.window_tree.stacking_order = vec![42];
+
+        // The host reported this position within its own view.
+        state.seat.pointer.focus = Some(1);
+        (state.seat.pointer.x, state.seat.pointer.y) = (500.0, 342.0);
+        dispatch_pointer_motion_at_seat(&mut state, 1, 1);
+        let pointer = &state.seat.pointer;
+        assert_eq!((pointer.focus_x, pointer.focus_y), (500.0, 342.0));
     }
 
     #[test]
