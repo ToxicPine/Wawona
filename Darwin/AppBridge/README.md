@@ -37,6 +37,13 @@ with its own app ID.
   `{"op":"press","id":N}` to choose an item. `{"changed":true}` announces that
   the menus are out of date.
 
+## Clipboard
+
+`wawona-app --clipboard` keeps the macOS pasteboard and the compositor's
+clipboard the same through `ext-data-control-v1`. Run one per session. It
+carries text, HTML, RTF, images, PDF and files, keeps the last copy available
+after its source quits, and passes on the marks that password managers set.
+
 ## Private interfaces
 
 Accessibility and ScreenCaptureKit are public. These are not, and each is looked

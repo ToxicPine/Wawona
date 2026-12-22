@@ -99,6 +99,9 @@ void StageJoin(void);
 BOOL StagePlace(CGWindowID window, NSPoint *origin);
 int StageRun(void);
 
+// Shares the clipboard until the session ends. Returns only on failure.
+NSString *ClipboardRun(void);
+
 extern dispatch_queue_t AccessibilityQueue;
 void DismissMenus(void);
 // Give a window a new surface if it outlived the one the compositor closed.

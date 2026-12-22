@@ -351,13 +351,15 @@ static void identify(id element, NSString *type, NSMutableDictionary<NSNumber *,
 @end
 
 static void usage(void) {
-  fputs("Usage: wawona-app [--] BUNDLE-ID|PATH [DOCUMENT...]\n       wawona-app --pid PID\n", stderr);
+  fputs("Usage: wawona-app [--] BUNDLE-ID|PATH [DOCUMENT...]\n       wawona-app --pid PID\n"
+        "       wawona-app --clipboard\n", stderr);
   exit(2);
 }
 
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc == 2 && strcmp(argv[1], "--stage") == 0) return StageRun();
+    if (argc == 2 && strcmp(argv[1], "--clipboard") == 0) fail(ClipboardRun());
     int i = 1;
     if (i + 1 < argc && strcmp(argv[i], "--pid") == 0) {
       char *end;
