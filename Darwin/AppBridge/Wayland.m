@@ -120,7 +120,9 @@ static const struct xdg_activation_token_v1_listener activationEvents = {activat
   NSMutableArray<Buffer *> *_buffers;
   IOSurfaceRef _pending;
   NSSize _pendingSize, _asked;
-  BOOL _activated;
+  BOOL _activated, _mapped;
+  __weak Surface *_parent;
+  NSHashTable<Surface *> *_waiting;
 }
 
 static void toplevelConfigure(void *data, struct xdg_toplevel *toplevel, int32_t width, int32_t height,
@@ -152,7 +154,7 @@ static void surfaceConfigure(void *data, struct xdg_surface *role, uint32_t seri
   xdg_surface_ack_configure(role, serial);
   self->_configured = YES;
   [self.owner surfaceConfigured:self->_asked activated:self->_activated];
-  if (self->_pending) [self draw];
+  if (self->_pending && self.drawable) [self draw];
   else wl_surface_commit(self->_handle);
 }
 static const struct xdg_surface_listener surfaceEvents = {surfaceConfigure};
@@ -168,6 +170,7 @@ static const struct wl_callback_listener frameEvents = {frameDone};
 - (instancetype)init {
   if ((self = [super init])) {
     _buffers = [NSMutableArray new];
+    _waiting = [NSHashTable weakObjectsHashTable];
     _handle = wl_compositor_create_surface(wayland.compositor);
     _role = xdg_wm_base_get_xdg_surface(wayland.shell, _handle);
     xdg_surface_add_listener(_role, &surfaceEvents, (__bridge void *)self);
@@ -182,7 +185,7 @@ static const struct wl_callback_listener frameEvents = {frameDone};
     xdg_toplevel_add_listener(_toplevel, &toplevelEvents, (__bridge void *)self);
     xdg_toplevel_set_app_id(_toplevel, appID.UTF8String);
     [self setTitle:title];
-    if (parent.toplevel) xdg_toplevel_set_parent(_toplevel, parent.toplevel);
+    _parent = parent;
     if (wayland.decorations) {
       _decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(wayland.decorations, _toplevel);
       zxdg_toplevel_decoration_v1_set_mode(_decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
@@ -203,6 +206,7 @@ static const struct wl_callback_listener frameEvents = {frameDone};
     // Its window may be narrower here than on the stage, or near an edge.
     xdg_positioner_set_constraint_adjustment(positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
                                                              XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    _parent = parent;
     _popup = xdg_surface_get_popup(_role, parent.role, positioner);
     xdg_positioner_destroy(positioner);
     xdg_popup_add_listener(_popup, &popupEvents, (__bridge void *)self);
@@ -239,7 +243,18 @@ static const struct wl_callback_listener frameEvents = {frameDone};
   IOSurfaceIncrementUseCount(frame);
   _pendingSize = size;
   // Only the newest frame matters while the compositor is busy.
-  if (_configured && !_callback) [self draw];
+  if (self.drawable) [self draw];
+}
+
+// Compositors ignore a parent that is not on screen yet, and would tile its
+// dialog. Windows that appear together therefore follow each other.
+- (BOOL)drawable {
+  Surface *parent = _parent;
+  if (parent.handle && !parent->_mapped) {
+    [parent->_waiting addObject:self];
+    return NO;
+  }
+  return _configured && !_callback;
 }
 
 - (void)forget {
@@ -275,6 +290,7 @@ static const struct wl_callback_listener frameEvents = {frameDone};
   [self forget];
 
   buffer->busy = YES;
+  if (!_mapped && _toplevel && _parent.toplevel) xdg_toplevel_set_parent(_toplevel, _parent.toplevel);
   wl_surface_attach(_handle, buffer->handle, 0, 0);
   wl_surface_damage_buffer(_handle, 0, 0, width, height);
   wp_viewport_set_destination(_viewport, MAX(1, round(_pendingSize.width)),
@@ -282,7 +298,16 @@ static const struct wl_callback_listener frameEvents = {frameDone};
   _callback = wl_surface_frame(_handle);
   wl_callback_add_listener(_callback, &frameEvents, (__bridge void *)self);
   wl_surface_commit(_handle);
+  _mapped = YES;
+  [self followers];
   WaylandFlush();
+}
+
+- (void)followers {
+  NSArray<Surface *> *waiting = _waiting.allObjects;
+  [_waiting removeAllObjects];
+  for (Surface *each in waiting)
+    if (each->_pending && each.drawable) [each draw];
 }
 
 - (void)destroy {
@@ -302,6 +327,7 @@ static const struct wl_callback_listener frameEvents = {frameDone};
   _handle = NULL;
   _toplevel = NULL;
   [_buffers removeAllObjects];
+  [self followers];
   WaylandFlush();
 }
 @end
