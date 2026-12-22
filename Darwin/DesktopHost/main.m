@@ -77,7 +77,10 @@ static struct {
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-  if (options.fullscreen) [self requirePermissions];
+  if (options.fullscreen) {
+    [self registerExit];
+    [self requirePermissions];
+  }
   _sources = [NSMutableArray new];
   _windows = [NSMutableDictionary new];
   _pasteboard = -1;
@@ -273,6 +276,24 @@ static struct {
   [self pump];
 }
 
+#pragma mark Leaving
+
+// macOS never delivers this chord with Delete, so it cannot be used here.
+static OSStatus leave(EventHandlerCallRef next, EventRef event, void *host) {
+  [(__bridge Host *)host stop];
+  return noErr;
+}
+
+// Works even while a prompt of macOS has the keyboard. This application sees
+// the chord itself while it is active, because it then disables all hot keys.
+- (void)registerExit {
+  EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+  InstallApplicationEventHandler(leave, 1, &type, (__bridge void *)self, NULL);
+  EventHotKeyRef key;
+  RegisterEventHotKey(kVK_Escape, controlKey | optionKey | cmdKey, (EventHotKeyID){'WWNA', 1},
+                      GetApplicationEventTarget(), 0, &key);
+}
+
 #pragma mark Focus
 
 - (void)applicationDidChangeScreenParameters:(NSNotification *)note {
@@ -316,7 +337,7 @@ static struct {
     const NSEventModifierFlags escape =
         NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
     if (type == NSEventTypeKeyDown && (event.modifierFlags & escape) == escape &&
-        (event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete))
+        event.keyCode == kVK_Escape)
       return [self stop];
     return [((DesktopWindow *)self.keyWindow).desktop key:event];
   }
