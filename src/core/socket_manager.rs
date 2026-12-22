@@ -10,7 +10,13 @@ use std::os::unix::io::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use rustix::net::sockopt::set_socket_send_buffer_size;
 use wayland_server::ListeningSocket;
+
+/// Room for whatever a client has yet to read. The backend disconnects a client
+/// once a message does not fit, and Darwin's default of 8 KiB is less than two
+/// listings of the globals.
+const CLIENT_SEND_BUFFER: usize = 1 << 20;
 
 /// Socket type enumeration
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -198,6 +204,9 @@ impl SocketManager {
     pub fn accept_any(&mut self) -> Option<(SocketType, std::os::unix::net::UnixStream)> {
         for (socket_type, socket, _) in &mut self.sockets {
             if let Ok(Some(stream)) = socket.accept() {
+                if let Err(error) = set_socket_send_buffer_size(&stream, CLIENT_SEND_BUFFER) {
+                    tracing::warn!("Clients that read slowly may be disconnected: {error}");
+                }
                 return Some((*socket_type, stream));
             }
         }
@@ -294,6 +303,24 @@ mod tests {
         // Verify socket file exists
         let socket_path = runtime_dir.join("wayland-test-0");
         assert!(socket_path.exists());
+
+        let _ = std::fs::remove_dir_all(runtime_dir);
+    }
+
+    #[test]
+    fn test_slow_client_keeps_its_connection() {
+        use std::io::Write;
+
+        let runtime_dir = get_test_runtime_dir();
+        let mut manager = SocketManager::new(&runtime_dir).unwrap();
+        manager.bind_primary("wayland-test-0").unwrap();
+        let _client =
+            std::os::unix::net::UnixStream::connect(runtime_dir.join("wayland-test-0")).unwrap();
+        let (_, mut stream) = manager.accept_any().unwrap();
+        stream.set_nonblocking(true).unwrap();
+
+        // Several listings of the globals, before the client reads any.
+        stream.write_all(&[0; 64 * 1024]).unwrap();
 
         let _ = std::fs::remove_dir_all(runtime_dir);
     }
