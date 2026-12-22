@@ -303,7 +303,7 @@ impl smithay::wayland::compositor::CompositorHandler for crate::core::state::Com
                                 let format = crate::core::surface::buffer::wl_shm_format_to_legacy_u32(
                                     data.format,
                                 );
-                                crate::wlog!(
+                                crate::wlog_hot!(
                                     crate::util::logging::WAYLAND,
                                     "R6-SHM site=commit-contents buffer_id={} pool_size={} width={} height={} stride={} format={} offset={} fd=unavailable",
                                     buffer_id,

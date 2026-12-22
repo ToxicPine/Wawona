@@ -1936,7 +1936,7 @@ impl WawonaCore {
                                             let format = crate::core::surface::buffer::wl_shm_format_to_legacy_u32(
                                                 data.format,
                                             );
-                                            crate::wlog!(
+                                            crate::wlog_hot!(
                                                 crate::util::logging::WAYLAND,
                                                 "R6-SHM site=ffi-present-contents buffer_id={} pool_size={} width={} height={} stride={} format={} offset={} fd=unavailable",
                                                 proto_id,
@@ -2136,7 +2136,7 @@ impl WawonaCore {
                     )
                 }; // state write-lock released
 
-                crate::wlog!(
+                crate::wlog_hot!(
                     crate::util::logging::FFI,
                     "R6-TXN site=ffi-rawcopy surface={} buffer={} result={} window={:?}",
                     surface_id,
@@ -2758,7 +2758,7 @@ impl WawonaCore {
                                             let format = crate::core::surface::buffer::wl_shm_format_to_legacy_u32(
                                                 data.format,
                                             );
-                                            crate::wlog!(
+                                            crate::wlog_hot!(
                                                 crate::util::logging::WAYLAND,
                                                 "R6-SHM site=ffi-cursor-contents buffer_id={} pool_size={} width={} height={} stride={} format={} offset={} fd=unavailable",
                                                 proto_id,
@@ -3435,7 +3435,7 @@ impl WawonaCore {
         if should_flush_frame_callbacks(FrameCallbackFlushPoint::FramePresented) {
             state.flush_frame_callbacks(surface_id.id, Some(timestamp));
         }
-        crate::wlog!(
+        crate::wlog_hot!(
             crate::util::logging::FFI,
             "R6-TXN site=buffer-consumed surface={} buffer={} display_feedback=false",
             surface_id.id,
