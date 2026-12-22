@@ -122,6 +122,11 @@ static __weak MacWindow *latest, *focused;
   });
 }
 
+- (void)settle {
+  [self hide];
+  if (_kind == WindowKindTopLevel && _requested.width > 0) [self resize];
+}
+
 - (void)surfaceConfigured:(NSSize)size activated:(BOOL)activated {
   _activated = activated;
   [self resignKey];

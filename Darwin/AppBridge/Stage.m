@@ -6,9 +6,9 @@
 #import <sys/un.h>
 
 // The real windows need a display to live on, but nobody needs to see them
-// twice. The first bridge starts a process that owns a virtual display for the
-// whole session. It leaves with the last bridge, and macOS then moves whatever
-// is left back to a real screen.
+// twice. The first bridge starts a process that owns a virtual display, which
+// all sessions of this user share. It leaves with the last bridge, and macOS
+// then moves whatever is left back to a real screen.
 
 @interface CGVirtualDisplayDescriptor : NSObject
 @property(strong) dispatch_queue_t queue;
@@ -33,8 +33,8 @@ static CGDirectDisplayID stage = kCGNullDirectDisplay;
 
 static struct sockaddr_un address(void) {
   struct sockaddr_un result = {.sun_family = AF_UNIX};
-  snprintf(result.sun_path, sizeof(result.sun_path), "%s/wawona-stage.sock",
-           getenv("XDG_RUNTIME_DIR") ?: "/tmp");
+  strlcpy(result.sun_path, TemporaryPath(@"wawona-stage.sock").fileSystemRepresentation,
+          sizeof(result.sun_path));
   return result;
 }
 
@@ -92,6 +92,55 @@ BOOL StagePlace(CGWindowID window, NSPoint *origin) {
 
 #pragma mark The stage itself
 
+// Leave room for menus beside a window as large as the biggest screen.
+static BOOL fit(CGVirtualDisplay *display) {
+  static NSSize current;
+  static double currentDensity;
+  double width = 0, height = 0, density = 1;
+  // NSScreen makes sizes up until the application runs.
+  CGDirectDisplayID displays[16];
+  uint32_t count = 0;
+  CGGetActiveDisplayList(16, displays, &count);
+  for (uint32_t i = 0; i < count; i++) {
+    CGDisplayModeRef mode = displays[i] == display.displayID ? NULL : CGDisplayCopyDisplayMode(displays[i]);
+    if (!mode) continue;
+    width = MAX(width, CGDisplayModeGetWidth(mode));
+    height = MAX(height, CGDisplayModeGetHeight(mode));
+    density = MAX(density, (double)CGDisplayModeGetPixelWidth(mode) / CGDisplayModeGetWidth(mode));
+    CGDisplayModeRelease(mode);
+  }
+  NSSize size = NSMakeSize(MIN(width + 600, 8192 / density), MIN(height + 200, 8192 / density));
+  if (!width || (NSEqualSizes(size, current) && density == currentDensity)) return width > 0;
+  CGVirtualDisplaySettings *settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
+  settings.hiDPI = density > 1;
+  settings.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:size.width
+                                                                                  height:size.height
+                                                                             refreshRate:60] ];
+  if (![display applySettings:settings]) return NO;
+  current = size;
+  currentDensity = density;
+  return YES;
+}
+
+// Displays always touch. Meeting only at a corner keeps the pointer out.
+static void arrange(CGDirectDisplayID display) {
+  CGFloat right = 0, bottom = 0;
+  CGDirectDisplayID others[16];
+  uint32_t count = 0;
+  CGGetActiveDisplayList(16, others, &count);
+  for (uint32_t i = 0; i < count; i++) {
+    CGRect bounds = CGDisplayBounds(others[i]);
+    if (others[i] == display || CGRectGetMaxX(bounds) < right) continue;
+    right = CGRectGetMaxX(bounds);
+    bottom = CGRectGetMaxY(bounds);
+  }
+  if (CGPointEqualToPoint(CGDisplayBounds(display).origin, CGPointMake(right, bottom))) return;
+  CGDisplayConfigRef change;
+  if (CGBeginDisplayConfiguration(&change) != kCGErrorSuccess) return;
+  CGConfigureDisplayOrigin(change, display, right, bottom);
+  CGCompleteDisplayConfiguration(change, kCGConfigureForAppOnly);
+}
+
 int StageRun(void) {
   struct sockaddr_un path = address();
   char lockPath[sizeof(path.sun_path) + 8];
@@ -99,49 +148,31 @@ int StageRun(void) {
   int lock = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) return 0;  // Another bridge was faster.
 
-  double width = 0, height = 0, density = 1;
-  for (NSScreen *screen in NSScreen.screens) {
-    width = MAX(width, screen.frame.size.width);
-    height = MAX(height, screen.frame.size.height);
-    density = MAX(density, screen.backingScaleFactor);
-  }
-  // Leave room for menus beside a window as large as the biggest screen.
-  unsigned int points[] = {width + 600, height + 200};
   CGVirtualDisplayDescriptor *descriptor = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
   descriptor.queue = dispatch_get_main_queue();
   descriptor.name = @"Wayland Applications";
-  descriptor.maxPixelsWide = points[0] * density;
-  descriptor.maxPixelsHigh = points[1] * density;
-  descriptor.sizeInMillimeters = CGSizeMake(points[0] * 25.4 / 110, points[1] * 25.4 / 110);
+  descriptor.maxPixelsWide = descriptor.maxPixelsHigh = 8192;
+  descriptor.sizeInMillimeters = CGSizeMake(8192 / 2 * 25.4 / 110, 8192 / 2 * 25.4 / 110);
   descriptor.vendorID = 0x7777;
   descriptor.productID = 1;
   descriptor.serialNum = 1;
   CGVirtualDisplay *display =
       [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:descriptor];
-  CGVirtualDisplaySettings *settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
-  settings.hiDPI = density > 1;
-  settings.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:points[0]
-                                                                                  height:points[1]
-                                                                             refreshRate:60] ];
-  if (!display || ![display applySettings:settings]) return 1;
+  if (!display || !fit(display)) return 1;
   for (int i = 0; i < 100 && !CGDisplayIsActive(display.displayID); i++) usleep(20000);
-
-  // Displays always touch. Meeting only at a corner keeps the pointer out.
-  CGFloat right = 0, bottom = 0;
-  CGDirectDisplayID others[16];
-  uint32_t count = 0;
-  CGGetActiveDisplayList(16, others, &count);
-  for (uint32_t i = 0; i < count; i++) {
-    CGRect bounds = CGDisplayBounds(others[i]);
-    if (others[i] == display.displayID || CGRectGetMaxX(bounds) < right) continue;
-    right = CGRectGetMaxX(bounds);
-    bottom = CGRectGetMaxY(bounds);
-  }
-  CGDisplayConfigRef change;
-  if (CGBeginDisplayConfiguration(&change) == kCGErrorSuccess) {
-    CGConfigureDisplayOrigin(change, display.displayID, right, bottom);
-    CGCompleteDisplayConfiguration(change, kCGConfigureForAppOnly);
-  }
+  arrange(display.displayID);
+  // Displays come, go and change their size. macOS also remembers modes for
+  // each set of displays, so the arrival of this one can change the others.
+  void (^follow)(id) = ^(id change) {
+    fit(display);
+    arrange(display.displayID);
+  };
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:follow];
+  [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:follow];
 
   unlink(path.sun_path);
   int listener = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -168,6 +199,11 @@ int StageRun(void) {
     dispatch_resume(ended);
   });
   dispatch_resume(incoming);
+  // macOS clears temporary files that nobody touched for three days.
+  [NSTimer scheduledTimerWithTimeInterval:86400 repeats:YES block:^(NSTimer *timer) {
+    futimes(lock, NULL);
+    utimes(address().sun_path, NULL);
+  }];
   signal(SIGPIPE, SIG_IGN);
   NSApplication.sharedApplication.activationPolicy = NSApplicationActivationPolicyProhibited;
   [NSApp run];

@@ -7,10 +7,14 @@
 // link, a document, a login item or the Dock.
 
 // Two compositors must never pull at the same windows, so sessions share these.
-static NSString *lockPath(pid_t app) {
+NSString *TemporaryPath(NSString *name) {
   char directory[PATH_MAX] = "/tmp/";
   confstr(_CS_DARWIN_USER_TEMP_DIR, directory, sizeof(directory));
-  return [NSString stringWithFormat:@"%swawona-app-%d.lock", directory, app];
+  return [@(directory) stringByAppendingString:name];
+}
+
+static NSString *lockPath(pid_t app) {
+  return TemporaryPath([NSString stringWithFormat:@"wawona-app-%d.lock", app]);
 }
 
 // The lock is held until this process ends, and names its session.

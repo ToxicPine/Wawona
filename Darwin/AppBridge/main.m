@@ -121,6 +121,14 @@ static void accessibilityChanged(AXObserverRef observer, AXUIElementRef element,
                 NSRunningApplication *ended = note.userInfo[NSWorkspaceApplicationKey];
                 if (ended.processIdentifier == self->_app.processIdentifier) [self end];
               }];
+  // The stage follows the real displays, and macOS shuffles windows around then.
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+                for (MacWindow *window in self->_windows.allValues) [window settle];
+              }];
   // Events carry almost every change. This finds the rest.
   [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { [self scan]; }]
       .tolerance = 0.5;

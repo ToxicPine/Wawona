@@ -91,11 +91,16 @@ CGEventFlags WaylandModifiers(void);
                    process:(pid_t)process
                        app:(NSRunningApplication *)app;
 - (void)dismiss;
+// Return to the stage at the size the compositor asked for.
+- (void)settle;
 // The toplevel that most recently received input.
 + (MacWindow *)latest;
 - (void)moved:(NSRect)bounds;
 - (void)close;
 @end
+
+// In a directory that every session of this user shares.
+NSString *TemporaryPath(NSString *name);
 
 // A shared off-screen display for the real windows.
 void StageJoin(void);
