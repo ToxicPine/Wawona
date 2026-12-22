@@ -105,8 +105,14 @@ int StageRun(void);
 // Bridges every application with a window until the session ends. Returns only
 // on failure.
 NSString *AdoptRun(void);
-// One process shows an application. Returns whether it is this one.
-BOOL ClaimApplication(pid_t app);
+// One process shows an application, among all sessions of this user.
+typedef NS_ENUM(NSInteger, Claim) { ClaimMine, ClaimHere, ClaimElsewhere };
+Claim ClaimApplication(pid_t app);
+
+// Runs a command that this application answers for. Returns only on failure.
+NSString *SessionRun(char **arguments);
+// Whether this process belongs to such a session.
+BOOL InSession(void);
 
 // Shares the clipboard until the session ends. Returns only on failure.
 NSString *ClipboardRun(void);

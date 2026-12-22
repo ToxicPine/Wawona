@@ -10,6 +10,7 @@ wawona-app com.apple.systempreferences
 wawona-app /System/Applications/TextEdit.app ~/notes.txt
 wawona-app --pid 1234
 wawona-app --all
+wawona-app --session -- sway
 ```
 
 It needs macOS's Accessibility and Screen Recording permissions. Errors are
@@ -19,6 +20,11 @@ JSON lines on stderr with an `error` message.
 
 `--all` adopts every application that opens a window, whatever started it. Run
 one for a whole desktop.
+
+`--session` runs a command, usually a compositor, and answers for the
+permissions of everything in it. Use it where no application would, such as in a
+login service. Bridges inside start their own copy of an application that is
+already running, and quit it after its last window closes.
 
 One process serves one application, so the compositor sees a separate client
 with its own app ID.

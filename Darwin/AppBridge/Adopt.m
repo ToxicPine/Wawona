@@ -6,16 +6,29 @@
 // Bridges every application that opens a window, however it was started: from a
 // link, a document, a login item or the Dock.
 
+// Two compositors must never pull at the same windows, so sessions share these.
 static NSString *lockPath(pid_t app) {
-  return [NSString stringWithFormat:@"%s/app-%d.lock", getenv("XDG_RUNTIME_DIR") ?: "/tmp", app];
+  char directory[PATH_MAX] = "/tmp/";
+  confstr(_CS_DARWIN_USER_TEMP_DIR, directory, sizeof(directory));
+  return [NSString stringWithFormat:@"%swawona-app-%d.lock", directory, app];
 }
 
-// The lock is held until this process ends.
-BOOL ClaimApplication(pid_t app) {
+// The lock is held until this process ends, and names its session.
+Claim ClaimApplication(pid_t app) {
+  const char *session = getenv("XDG_RUNTIME_DIR") ?: "";
   int file = open(lockPath(app).fileSystemRepresentation, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-  if (file < 0 || flock(file, LOCK_EX | LOCK_NB) == 0) return YES;
-  close(file);
-  return NO;
+  if (file < 0) return ClaimMine;
+  if (flock(file, LOCK_EX | LOCK_NB) != 0) {
+    char owner[PATH_MAX] = "";
+    (void)!pread(file, owner, sizeof(owner) - 1, 0);
+    close(file);
+    return strcmp(owner, session) == 0 ? ClaimHere : ClaimElsewhere;
+  }
+  ftruncate(file, 0);
+  (void)!pwrite(file, session, strlen(session), 0);
+  // macOS clears temporary files that nobody touched for three days.
+  [NSTimer scheduledTimerWithTimeInterval:86400 repeats:YES block:^(NSTimer *timer) { futimes(file, NULL); }];
+  return ClaimMine;
 }
 
 static BOOL claimed(pid_t app) {

@@ -28,7 +28,8 @@ static void fail(NSString *message) {
   NSMutableDictionary<NSNumber *, NSNumber *> *_helpers;  // By process.
   NSDate *_until;
   NSTimer *_timer;
-  BOOL _scanning;
+  BOOL _scanning, _quits, _shown;
+  NSDate *_empty;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
@@ -55,6 +56,16 @@ static void fail(NSString *message) {
   NSWorkspaceOpenConfiguration *options = [NSWorkspaceOpenConfiguration configuration];
   options.activates = NO;
   options.addsToRecentItems = NO;
+  // A session of its own gets a copy of its own, and leaves other windows alone.
+  if (InSession()) {
+    NSString *identifier = [NSBundle bundleWithURL:location].bundleIdentifier;
+    options.createsNewApplicationInstance =
+        identifier && [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier].count;
+    // Otherwise it would open the documents of the first copy again.
+    if (options.createsNewApplicationInstance)
+      options.arguments = @[ @"-ApplePersistenceIgnoreState", @"YES" ];
+    _quits = YES;
+  }
   void (^opened)(NSRunningApplication *, NSError *) = ^(NSRunningApplication *app, NSError *failure) {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (!app) fail(failure.localizedDescription ?: @"the application did not start");
@@ -82,8 +93,13 @@ static void accessibilityChanged(AXObserverRef observer, AXUIElementRef element,
 
 - (void)attach:(NSRunningApplication *)app {
   if (!app) fail(@"the application is no longer running");
-  // macOS runs one instance and has just told it to open whatever was asked for.
-  if (!ClaimApplication(app.processIdentifier)) exit(0);
+  switch (ClaimApplication(app.processIdentifier)) {
+    case ClaimMine: break;
+    // It runs once and was just told to open whatever was asked for.
+    case ClaimHere: exit(0);
+    case ClaimElsewhere:
+      fail([NSString stringWithFormat:@"%@ is already open in another session", app.localizedName]);
+  }
   _app = app;
   AXUIElementRef element = AXUIElementCreateApplication(app.processIdentifier);
   AXUIElementSetMessagingTimeout(element, 2);
@@ -208,9 +224,24 @@ void WindowsMayChange(void) { [bridge scanFor:0.6]; }
     [self remove:_windows[identifier]];
   }
   [self findHosted];
+  if (_quits) [self quitWithoutWindows:list.count && !present.count];
   // An application may not answer Accessibility while a menu is open.
   if (menus.count) [self add:menus elements:@{}];
   if (added.count) [self classify:added];
+}
+
+// macOS keeps applications running without windows. Nobody could reach one in a
+// session that ended, so ask the copy that this session started to quit.
+- (void)quitWithoutWindows:(BOOL)empty {
+  if (!empty) {
+    _shown = YES;
+    _empty = nil;
+  } else if (_shown && !_empty) {
+    _empty = [NSDate date];
+  } else if (_shown && _empty.timeIntervalSinceNow < -1) {
+    _quits = NO;
+    [_app terminate];
+  }
 }
 
 - (BOOL)owns:(NSDictionary *)info {
@@ -376,7 +407,8 @@ static void identify(id element, NSString *type, NSMutableDictionary<NSNumber *,
 
 static void usage(void) {
   fputs("Usage: wawona-app [--] BUNDLE-ID|PATH [DOCUMENT...]\n       wawona-app --pid PID\n"
-        "       wawona-app --all\n       wawona-app --clipboard\n", stderr);
+        "       wawona-app --all\n       wawona-app --clipboard\n"
+        "       wawona-app --session [--] COMMAND [ARGUMENT...]\n", stderr);
   exit(2);
 }
 
@@ -385,6 +417,11 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--stage") == 0) return StageRun();
     if (argc == 2 && strcmp(argv[1], "--clipboard") == 0) fail(ClipboardRun());
     if (argc == 2 && strcmp(argv[1], "--all") == 0) fail(AdoptRun());
+    if (argc > 2 && strcmp(argv[1], "--session") == 0) {
+      char **command = argv + (strcmp(argv[2], "--") == 0 ? 3 : 2);
+      if (!*command) usage();
+      fail(SessionRun(command));
+    }
     int i = 1;
     if (i + 1 < argc && strcmp(argv[i], "--pid") == 0) {
       char *end;
