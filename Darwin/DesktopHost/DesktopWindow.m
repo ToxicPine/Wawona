@@ -373,7 +373,9 @@ void DesktopApplyKeyboardLayout(void) {
     self.collectionBehavior = fullscreen ? NSWindowCollectionBehaviorStationary |
                                                NSWindowCollectionBehaviorFullScreenNone
                                          : NSWindowCollectionBehaviorFullScreenPrimary;
-    if (!fullscreen) [self center];
+    // Above every ordinary window, below prompts, menus and the login window.
+    if (fullscreen) self.level = NSFloatingWindowLevel + 1;
+    else [self center];
     [self makeFirstResponder:_desktop];
     [self configure];
   }

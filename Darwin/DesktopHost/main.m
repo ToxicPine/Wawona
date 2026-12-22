@@ -5,6 +5,7 @@
 #import <spawn.h>
 #import <sys/wait.h>
 #import "DesktopWindow.h"
+#import "Guard.h"
 
 extern char **environ;
 
@@ -16,7 +17,7 @@ static struct {
   NSString *title;
   NSImage *icon;
   NSSize size;
-  char **command;
+  char **command, **arguments;
 } options = {.title = @"Wawona", .size = {1120, 700}};
 
 @implementation Host {
@@ -25,7 +26,7 @@ static struct {
   NSMutableArray<dispatch_source_t> *_sources;
   NSMutableDictionary<NSNumber *, DesktopWindow *> *_windows;
   pid_t _child;
-  int _status;
+  BOOL _stopping;
   NSInteger _pasteboard;
   void *_hotKeys;
 }
@@ -42,7 +43,40 @@ static struct {
   exit(status);
 }
 
+// A desktop that covers the screen also covers macOS's own permission prompts
+// and any window it may not show, so settle this first.
+- (void)requirePermissions {
+  if (AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()) return;
+  // Asking adds this application to both lists in System Settings.
+  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) @{(__bridge id)kAXTrustedCheckOptionPrompt : @NO});
+  CGRequestScreenCaptureAccess();
+  NSString *name = NSRunningApplication.currentApplication.localizedName;
+  NSAlert *alert = [NSAlert new];
+  alert.icon = options.icon;
+  alert.messageText = [NSString stringWithFormat:@"%@ needs permission to manage your windows", options.title];
+  alert.informativeText = [NSString
+      stringWithFormat:@"In Privacy & Security, allow %@ under Accessibility and under Screen & System "
+                       @"Audio Recording. Then choose Continue.",
+                       name];
+  [alert addButtonWithTitle:@"Continue"];
+  [alert addButtonWithTitle:@"Open Settings"];
+  [alert addButtonWithTitle:@"Quit"];
+  for (;;) {
+    [self activateIgnoringOtherApps:YES];
+    NSModalResponse answer = [alert runModal];
+    if (answer == NSAlertThirdButtonReturn) exit(0);
+    // macOS tells only a new process about a new Screen Recording permission.
+    if (answer == NSAlertFirstButtonReturn)
+      execv(NSBundle.mainBundle.executablePath.fileSystemRepresentation, options.arguments);
+    NSString *pane = AXIsProcessTrusted() ? @"ScreenCapture" : @"Accessibility";
+    [NSWorkspace.sharedWorkspace
+        openURL:[NSURL URLWithString:[@"x-apple.systempreferences:com.apple.preference.security?Privacy_"
+                                         stringByAppendingString:pane]]];
+  }
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
+  if (options.fullscreen) [self requirePermissions];
   _sources = [NSMutableArray new];
   _windows = [NSMutableDictionary new];
   _pasteboard = -1;
@@ -57,6 +91,7 @@ static struct {
   // This window needs no guest frames, so keep that shared socket closed.
   setenv("WWN_BRIDGE_PRESENT", "0", 1);
   // Lets clients that know about it, such as the app bridge, undo the order.
+  setenv("WAWONA_HOST_PID", [@(getpid()) stringValue].UTF8String, 1);
   if (DesktopPCModifiers) setenv("WAWONA_MODIFIERS", "pc", 1);
   _core = WWNCoreNew();
   WWNCoreSetForceSSD(_core, true);
@@ -88,6 +123,11 @@ static struct {
                                  selector:@selector(readPasteboard)
                                  userInfo:nil
                                   repeats:YES].tolerance = 0.25;
+  if (options.fullscreen)
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
+                                                       selector:@selector(otherActivated:)
+                                                           name:NSWorkspaceDidActivateApplicationNotification
+                                                         object:nil];
   [self launch];
 }
 
@@ -122,17 +162,21 @@ static struct {
   if (error)
     return [self fail:[NSString stringWithFormat:@"cannot run %s: %s", options.command[0],
                                                  strerror(error)]];
+  if (options.fullscreen) GuardStart(_child, _runtime);
   [self watch:dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, _child, DISPATCH_PROC_EXIT,
                                      dispatch_get_main_queue())
          with:^{
            int status = 0;
            if (waitpid(self->_child, &status, WNOHANG) != self->_child) return;
            self->_child = 0;
+           // Closing the desktop on purpose is a success, whatever the signal did.
+           if (self->_stopping) return [self finish:0];
            [self finish:WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status)];
          }];
 }
 
 - (void)stop {
+  _stopping = YES;
   if (!_child) return [self finish:0];
   pid_t group = _child;
   kill(-group, SIGTERM);
@@ -142,8 +186,9 @@ static struct {
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+  // Logging out waits for the desktop to close.
   [self stop];
-  return NSTerminateCancel;
+  return NSTerminateLater;
 }
 
 #pragma mark Core
@@ -247,6 +292,20 @@ static struct {
   _hotKeys = NULL;
 }
 
+// Applications come forward when they start or finish something, but this
+// desktop decides what has focus. Password and permission prompts belong to
+// background agents and stay in front until they are answered.
+- (void)otherActivated:(NSNotification *)note {
+  NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+  if (app.processIdentifier == getpid() || app.activationPolicy != NSApplicationActivationPolicyRegular)
+    return;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    AXUIElementRef element = AXUIElementCreateApplication(getpid());
+    AXUIElementSetAttributeValue(element, kAXFrontmostAttribute, kCFBooleanTrue);
+    CFRelease(element);
+  });
+}
+
 // NSApplication treats Command chords as menu shortcuts and drops their key-up
 // events, so take keyboard events before it does.
 - (void)sendEvent:(NSEvent *)event {
@@ -274,6 +333,7 @@ static void usage(void) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && strcmp(argv[1], "--guard") == 0) return GuardRun(atoi(argv[2]));
     int i = 1;
     for (; i < argc && argv[i][0] == '-'; i++) {
       NSString *flag = @(argv[i]);
@@ -295,6 +355,7 @@ int main(int argc, char **argv) {
     }
     if (i >= argc) usage();
     options.command = argv + i;
+    options.arguments = argv;
 
     Host *host = (Host *)[Host sharedApplication];
     host.delegate = host;
