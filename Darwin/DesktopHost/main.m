@@ -54,6 +54,8 @@ static struct {
   setenv("XDG_RUNTIME_DIR", runtime, 1);
 
   DesktopApplyKeyboardLayout();
+  // This window needs no guest frames, so keep that shared socket closed.
+  setenv("WWN_BRIDGE_PRESENT", "0", 1);
   _core = WWNCoreNew();
   WWNCoreSetForceSSD(_core, true);
   NSScreen *screen = NSScreen.mainScreen;
