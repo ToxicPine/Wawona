@@ -91,6 +91,7 @@ static NSString *legible(NSString *key) {
   dispatch_source_t _accepting;
   NSMutableArray<MenuClient *> *_clients;
   NSMutableDictionary<NSNumber *, id> *_elements;
+  NSMapTable<id, NSNumber *> *_identifiers;
   NSUInteger _next;
   NSArray *_titles;
 }
@@ -101,6 +102,7 @@ static NSString *legible(NSString *key) {
   _path = path;
   _clients = [NSMutableArray new];
   _elements = [NSMutableDictionary new];
+  _identifiers = [NSMapTable strongToStrongObjectsMapTable];
   struct sockaddr_un address = {.sun_family = AF_UNIX};
   if (strlcpy(address.sun_path, path.fileSystemRepresentation, sizeof(address.sun_path)) >=
       sizeof(address.sun_path))
@@ -142,6 +144,10 @@ static NSString *legible(NSString *key) {
   if (![_clients containsObject:client]) return;
   [_clients removeObject:client];
   dispatch_source_cancel(client.source);
+  if (_clients.count) return;
+  // Nobody can ask for these anymore.
+  [_elements removeAllObjects];
+  [_identifiers removeAllObjects];
 }
 
 - (void)read:(MenuClient *)client {
@@ -185,8 +191,6 @@ static NSString *legible(NSString *key) {
   if (identifier && ![identifier isKindOfClass:NSNumber.class]) return @{@"error" : @"invalid id"};
   if ([op isEqual:@"menu"]) {
     if ([identifier integerValue] == 0) {
-      // A fresh menu bar retires every earlier item.
-      [_elements removeAllObjects];
       id bar = attribute(_application, kAXMenuBarAttribute);
       if (!bar) return @{@"error" : @"the application has no menu bar"};
       NSArray *items = [self itemsIn:bar];
@@ -241,8 +245,16 @@ static NSString *legible(NSString *key) {
       [items addObject:@{@"separator" : @YES}];
       continue;
     }
-    NSNumber *identifier = @(++_next);
-    _elements[identifier] = element;
+    // Menus drawn by macOS replace this name of the Continuity Camera item.
+    if ([text(0) hasPrefix:@"<<"]) continue;
+    // Items keep their identifier, so a click made while a menu is read again
+    // still finds its item.
+    NSNumber *identifier = [_identifiers objectForKey:element];
+    if (!identifier) {
+      identifier = @(++_next);
+      [_identifiers setObject:identifier forKey:element];
+      _elements[identifier] = element;
+    }
     NSMutableDictionary *item = [@{
       @"id" : identifier,
       @"title" : text(0),

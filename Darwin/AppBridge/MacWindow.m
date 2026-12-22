@@ -3,7 +3,7 @@
 
 dispatch_queue_t AccessibilityQueue;
 
-static __weak MacWindow *latest;
+static __weak MacWindow *latest, *focused;
 
 @implementation HostedWindow
 @end
@@ -14,7 +14,7 @@ static __weak MacWindow *latest;
   id _element;
   Capture *_capture;
   NSSize _requested;
-  BOOL _resizing, _closed, _activated, _clickedOutsideHosted;
+  BOOL _resizing, _closed, _activated, _entered, _clickedOutsideHosted;
   NSPoint _pointer;
   uint32_t _pressed;
   NSInteger _clicks;
@@ -124,6 +124,7 @@ static __weak MacWindow *latest;
 
 - (void)surfaceConfigured:(NSSize)size activated:(BOOL)activated {
   _activated = activated;
+  [self resignKey];
   if (_kind != WindowKindTopLevel || size.width <= 0 || size.height <= 0) return;
   _requested = size;
   [self resize];
@@ -263,13 +264,24 @@ static __weak MacWindow *latest;
 }
 
 - (void)keyboardEntered {
-  _focused = YES;
+  _entered = YES;
+  focused = self;
   FocusWindow(_process, _identifier);
 }
 
 - (void)keyboardLeft {
-  _focused = NO;
+  _entered = NO;
   DismissMenus();
+  [self resignKey];
+}
+
+- (BOOL)focused { return focused == self; }
+
+// Menus and panels of the desktop borrow the keyboard from a window that stays
+// activated. It stays key then, or its application would disable their items.
+- (void)resignKey {
+  if (!self.focused || _entered || _activated) return;
+  focused = nil;
   UnfocusWindow(_process, _identifier);
 }
 
