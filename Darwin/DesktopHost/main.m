@@ -315,8 +315,8 @@ static struct {
       [self.keyWindow isKindOfClass:DesktopWindow.class]) {
     const NSEventModifierFlags escape =
         NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
-    if (type == NSEventTypeKeyDown && event.keyCode == kVK_Delete &&
-        (event.modifierFlags & escape) == escape)
+    if (type == NSEventTypeKeyDown && (event.modifierFlags & escape) == escape &&
+        (event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete))
       return [self stop];
     return [((DesktopWindow *)self.keyWindow).desktop key:event];
   }
