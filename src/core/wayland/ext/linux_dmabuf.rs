@@ -301,9 +301,10 @@ fn send_iosurface_dmabuf_feedback(
             let table_size = (FORMATS.len() * 16) as u32;
             feedback.format_table(file.as_fd(), table_size);
 
-            // No DRM render node on Wawona hosts. 8 zero bytes so the tranche
+            // No DRM render node on Wawona hosts. A zero dev_t so the tranche
             // still names a device; clients that require a real node fall back.
-            let dummy_dev = vec![0u8; 8];
+            // Its size is the platform's own: 8 bytes on Linux, 4 on Darwin.
+            let dummy_dev = vec![0u8; std::mem::size_of::<libc::dev_t>()];
             feedback.main_device(dummy_dev.clone());
             feedback.tranche_target_device(dummy_dev);
             let mut indices = Vec::with_capacity(FORMATS.len() * 2);
