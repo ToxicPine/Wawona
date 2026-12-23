@@ -1219,6 +1219,19 @@ impl WawonaCore {
         true
     }
 
+    /// Descriptors that become readable when `process_events` has work.
+    ///
+    /// They stay owned by the core and are valid until it stops. A host that
+    /// watches them from its own run loop needs no polling timer.
+    pub fn poll_fds(&self) -> Vec<std::os::fd::RawFd> {
+        let mut compositor = self.compositor.lock_recover();
+        compositor.as_mut().map_or_else(Vec::new, |compositor| {
+            let mut fds = compositor.socket_fds();
+            fds.push(compositor.display_fd());
+            fds
+        })
+    }
+
     /// Dispatch pending events with timeout (milliseconds)
     /// Returns true if events were processed
     pub fn dispatch_events(&self, timeout_ms: u32) -> bool {
