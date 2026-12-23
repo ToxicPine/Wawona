@@ -99,7 +99,7 @@ static struct {
   if (DesktopPCModifiers) setenv("WAWONA_MODIFIERS", "pc", 1);
   _core = WWNCoreNew();
   WWNCoreSetForceSSD(_core, true);
-  NSScreen *screen = NSScreen.mainScreen;
+  NSScreen *screen = NSScreen.screens.firstObject;
   WWNCoreSetOutputSize(_core, screen.frame.size.width, screen.frame.size.height,
                        screen.backingScaleFactor);
   if (!WWNCoreStart(_core, "wayland-0")) return [self fail:@"cannot start the Wayland server"];

@@ -224,7 +224,7 @@ void DesktopApplyKeyboardLayout(void) {
 }
 
 - (void)updateOutput {
-  NSScreen *screen = self.window.screen ?: NSScreen.mainScreen;
+  NSScreen *screen = self.window.screen ?: NSScreen.screens.firstObject;
   WWNCoreSetOutputSize(_core, screen.frame.size.width, screen.frame.size.height,
                        self.window.backingScaleFactor ?: screen.backingScaleFactor);
   WWNCoreFlushClients(_core);
@@ -355,7 +355,9 @@ void DesktopApplyKeyboardLayout(void) {
                       window:(uint64_t)window
                         size:(NSSize)size
                   fullscreen:(BOOL)fullscreen {
-  NSScreen *screen = NSScreen.mainScreen;
+  // The one with the menu bar. NSScreen.mainScreen follows the active application,
+  // which can be on a display that only holds captured windows.
+  NSScreen *screen = NSScreen.screens.firstObject;
   NSRect rect = fullscreen ? screen.frame : NSMakeRect(0, 0, size.width, size.height);
   NSWindowStyleMask style = fullscreen ? NSWindowStyleMaskBorderless
                                        : NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -419,7 +421,7 @@ void DesktopApplyKeyboardLayout(void) {
 
 // Follow resolution changes, docking and display swaps.
 - (void)screensChanged {
-  if (_borderless) [self setFrame:(self.screen ?: NSScreen.mainScreen).frame display:YES];
+  if (_borderless) [self setFrame:NSScreen.screens.firstObject.frame display:YES];
   [_desktop updateOutput];
 }
 @end
