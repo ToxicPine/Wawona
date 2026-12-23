@@ -162,7 +162,7 @@ void WindowsMayChange(void) { [bridge scanFor:0.6]; }
 - (void)scanFor:(NSTimeInterval)seconds {
   _until = [NSDate dateWithTimeIntervalSinceNow:seconds];
   if (_timer) return;
-  [self scan];
+  // Set the timer first. A scan can ask for another one.
   _timer = [NSTimer timerWithTimeInterval:1. / 30
                                   repeats:YES
                                     block:^(NSTimer *timer) {
@@ -173,6 +173,7 @@ void WindowsMayChange(void) { [bridge scanFor:0.6]; }
                                       [self scan];
                                     }];
   [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+  [self scan];
 }
 
 #pragma mark Windows
