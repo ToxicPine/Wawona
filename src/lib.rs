@@ -12,6 +12,9 @@ pub mod domain;
 pub mod ffi;
 pub mod platform;
 pub mod prelude;
+// Sources come from the private `src` slice. Public checkouts build without it:
+// RUSTFLAGS="--cfg wawona_no_terminal".
+#[cfg(not(wawona_no_terminal))]
 pub mod term;
 pub mod util;
 pub mod version;
@@ -74,6 +77,7 @@ pub use domain::uniffi_api::{
 pub use ffi::api::{build_info, build_number, version, WawonaCore};
 pub use ffi::errors::*;
 pub use ffi::types::*;
+#[cfg(not(wawona_no_terminal))]
 pub use term::{TerminalLine, TerminalSession, TerminalSpan};
 
 // When the waypipe feature is enabled (iOS/Android), force the linker to
